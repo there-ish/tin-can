@@ -1,0 +1,215 @@
+package com.mattgeorge.tincan
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.util.Log
+import androidx.mediarouter.app.MediaRouteButton
+import com.google.android.gms.cast.CastStatusCodes
+import com.google.android.gms.cast.MediaError
+import com.google.android.gms.cast.MediaInfo
+import com.google.android.gms.cast.MediaLoadRequestData
+import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaStatus
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.SessionManagerListener
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
+
+/**
+ * App-wide Cast glue. When a Cast session starts (or resumes) while capture is running, or when
+ * capture starts while a session is connected, it loads http://<phone-ip>:8080/live.aac on the
+ * receiver as a LIVE audio/aac stream. Every step is logged under the tag "TinCan.Cast":
+ *
+ *   adb logcat -s TinCan.Cast
+ */
+@SuppressLint("StaticFieldLeak") // holds only the application context / the CastContext singleton
+object CastController {
+    private const val TAG = "TinCan.Cast"
+
+    private lateinit var appContext: Context
+    private var castContext: CastContext? = null
+    private var initStarted = false
+    private var mediaCallbackClient: RemoteMediaClient? = null
+    private var pendingButton: WeakReference<MediaRouteButton>? = null
+
+    /** Idempotent. Call from the main thread with any context. */
+    fun init(context: Context, button: MediaRouteButton) {
+        appContext = context.applicationContext
+        if (castContext != null) {
+            setUpButton(button)
+            return
+        }
+        pendingButton = WeakReference(button)
+        if (initStarted) return
+        initStarted = true
+        log("init: receiver app id = ${BuildConfig.CAST_RECEIVER_APP_ID}")
+        CastContext.getSharedInstance(appContext, Executors.newSingleThreadExecutor())
+            .addOnSuccessListener { cc ->
+                castContext = cc
+                cc.sessionManager.addSessionManagerListener(sessionListener, CastSession::class.java)
+                CaptureState.addListener { session -> if (session != null) loadIfReady("capture started") }
+                pendingButton?.get()?.let(::setUpButton)
+                pendingButton = null
+                log("CastContext ready")
+                cc.sessionManager.currentCastSession?.let { if (it.isConnected) loadIfReady("existing session") }
+            }
+            .addOnFailureListener { e ->
+                initStarted = false
+                logError("CastContext init failed (Google Play services missing/outdated?): ${e.message}", e)
+            }
+    }
+
+    private fun setUpButton(button: MediaRouteButton) {
+        try {
+            CastButtonFactory.setUpMediaRouteButton(appContext, button)
+        } catch (e: Exception) {
+            logError("setUpMediaRouteButton failed: ${e.message}", e)
+        }
+    }
+
+    private val sessionListener = object : SessionManagerListener<CastSession> {
+        override fun onSessionStarting(session: CastSession) = log("session starting on ${deviceName(session)}")
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            log("session started on ${deviceName(session)} (id=$sessionId)")
+            loadIfReady("session started")
+        }
+        override fun onSessionStartFailed(session: CastSession, error: Int) =
+            logError("session start FAILED: ${statusName(error)}")
+        override fun onSessionEnding(session: CastSession) = log("session ending")
+        override fun onSessionEnded(session: CastSession, error: Int) {
+            log("session ended (${statusName(error)})")
+            detachMediaCallback()
+            CaptureState.castStatus = "not connected"
+        }
+        override fun onSessionResuming(session: CastSession, sessionId: String) = log("session resuming")
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            log("session resumed on ${deviceName(session)} (wasSuspended=$wasSuspended)")
+            loadIfReady("session resumed")
+        }
+        override fun onSessionResumeFailed(session: CastSession, error: Int) =
+            logError("session resume FAILED: ${statusName(error)}")
+        override fun onSessionSuspended(session: CastSession, reason: Int) = log("session suspended (reason=$reason)")
+    }
+
+    private fun loadIfReady(trigger: String) {
+        val castSession = castContext?.sessionManager?.currentCastSession
+        if (castSession == null || !castSession.isConnected) {
+            log("$trigger: no connected Cast session yet; tap the Cast button")
+            return
+        }
+        val capture = CaptureState.session
+        if (capture == null) {
+            log("$trigger: Cast connected; start capture to send the stream")
+            return
+        }
+        val url = NetUtils.streamUrl(appContext, capture.port)
+        if (url == null) {
+            logError("$trigger: phone has no Wi-Fi IPv4 address; cannot build stream URL")
+            return
+        }
+        val client = castSession.remoteMediaClient
+        if (client == null) {
+            logError("$trigger: remoteMediaClient is null (receiver doesn't support the media namespace?)")
+            return
+        }
+        attachMediaCallback(client)
+
+        val title = "TinCan – ${capture.appLabel}"
+        val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
+            putString(MediaMetadata.KEY_TITLE, title)
+        }
+        val mediaInfo = MediaInfo.Builder(url)
+            .setContentUrl(url)
+            .setContentType("audio/aac")
+            .setStreamType(MediaInfo.STREAM_TYPE_LIVE)
+            .setMetadata(metadata)
+            .build()
+        val request = MediaLoadRequestData.Builder()
+            .setMediaInfo(mediaInfo)
+            .setAutoplay(true)
+            .build()
+
+        log("LOAD ($trigger) -> ${deviceName(castSession)}: url=$url type=audio/aac LIVE title=\"$title\"")
+        client.load(request).setResultCallback { result ->
+            val status = result.status
+            if (status.isSuccess) {
+                log("LOAD OK: ${statusName(status.statusCode)}")
+            } else {
+                logError(
+                    "LOAD FAILED: ${statusName(status.statusCode)} " +
+                        "message=${status.statusMessage} customData=${result.customData}",
+                )
+            }
+        }
+    }
+
+    private val mediaCallback = object : RemoteMediaClient.Callback() {
+        private var last = ""
+        override fun onStatusUpdated() {
+            val s = mediaCallbackClient?.mediaStatus ?: return
+            val line = "player=${playerState(s.playerState)} idleReason=${idleReason(s.idleReason)}"
+            if (line != last) {
+                last = line
+                if (s.playerState == MediaStatus.PLAYER_STATE_IDLE && s.idleReason == MediaStatus.IDLE_REASON_ERROR) {
+                    logError("receiver: $line")
+                } else {
+                    log("receiver: $line")
+                }
+            }
+        }
+
+        override fun onMediaError(error: MediaError) {
+            logError(
+                "receiver MEDIA ERROR: type=${error.type} reason=${error.reason} " +
+                    "detailedErrorCode=${error.detailedErrorCode}",
+            )
+        }
+    }
+
+    private fun attachMediaCallback(client: RemoteMediaClient) {
+        if (mediaCallbackClient === client) return
+        detachMediaCallback()
+        client.registerCallback(mediaCallback)
+        mediaCallbackClient = client
+    }
+
+    private fun detachMediaCallback() {
+        mediaCallbackClient?.unregisterCallback(mediaCallback)
+        mediaCallbackClient = null
+    }
+
+    private fun deviceName(s: CastSession): String = s.castDevice?.friendlyName ?: "?"
+
+    private fun statusName(code: Int): String = "${CastStatusCodes.getStatusCodeString(code)} ($code)"
+
+    private fun playerState(state: Int) = when (state) {
+        MediaStatus.PLAYER_STATE_IDLE -> "IDLE"
+        MediaStatus.PLAYER_STATE_PLAYING -> "PLAYING"
+        MediaStatus.PLAYER_STATE_PAUSED -> "PAUSED"
+        MediaStatus.PLAYER_STATE_BUFFERING -> "BUFFERING"
+        MediaStatus.PLAYER_STATE_LOADING -> "LOADING"
+        else -> "UNKNOWN($state)"
+    }
+
+    private fun idleReason(reason: Int) = when (reason) {
+        MediaStatus.IDLE_REASON_NONE -> "NONE"
+        MediaStatus.IDLE_REASON_FINISHED -> "FINISHED"
+        MediaStatus.IDLE_REASON_CANCELED -> "CANCELED"
+        MediaStatus.IDLE_REASON_INTERRUPTED -> "INTERRUPTED"
+        MediaStatus.IDLE_REASON_ERROR -> "ERROR"
+        else -> "UNKNOWN($reason)"
+    }
+
+    private fun log(msg: String) {
+        Log.i(TAG, msg)
+        CaptureState.castStatus = msg
+    }
+
+    private fun logError(msg: String, e: Throwable? = null) {
+        Log.e(TAG, msg, e)
+        CaptureState.castStatus = "ERROR: $msg"
+    }
+}

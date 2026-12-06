@@ -1,0 +1,187 @@
+package com.mattgeorge.tincan
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.mediarouter.app.MediaRouteButton
+import java.util.Locale
+
+/**
+ * Single screen: pick an app, start/stop capture, Cast button, live status text.
+ * Status is refreshed by polling [CaptureState] twice a second.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var spinner: Spinner
+    private lateinit var toggle: Button
+    private lateinit var status: TextView
+    private var apps: List<LaunchableApp> = emptyList()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() {
+            render()
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            Log.i(TAG, "permissions: $results")
+            if (results[Manifest.permission.RECORD_AUDIO] == false) {
+                toast("RECORD_AUDIO is required to capture app audio")
+            }
+        }
+
+    /** Each launch yields a fresh, single-use consent token that goes straight to the service. */
+    private val projectionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val app = selectedApp()
+            val data = result.data
+            if (result.resultCode != Activity.RESULT_OK || data == null || app == null) {
+                toast("Capture permission denied")
+                return@registerForActivityResult
+            }
+            CaptureService.start(this, result.resultCode, data, app)
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        val root = findViewById<View>(R.id.root)
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        spinner = findViewById(R.id.appSpinner)
+        toggle = findViewById(R.id.toggleButton)
+        status = findViewById(R.id.statusText)
+
+        apps = LaunchableApp.loadAll(packageManager, packageName)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, apps)
+        val prefs = getPreferences(MODE_PRIVATE)
+        val savedIndex = apps.indexOfFirst { it.packageName == prefs.getString(PREF_APP, null) }
+        if (savedIndex >= 0) spinner.setSelection(savedIndex)
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                prefs.edit { putString(PREF_APP, apps[position].packageName) }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        toggle.setOnClickListener {
+            if (CaptureState.isRunning) CaptureService.stop(this) else requestCapture()
+        }
+
+        CastController.init(this, findViewById<MediaRouteButton>(R.id.castButton))
+        requestRuntimePermissions()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        handler.post(ticker)
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(ticker)
+        super.onStop()
+    }
+
+    private fun requestRuntimePermissions() {
+        val wanted = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
+    }
+
+    private fun requestCapture() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestRuntimePermissions()
+            return
+        }
+        if (selectedApp() == null) {
+            toast("Pick an app first")
+            return
+        }
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        // Android 14+: ask for the whole display; the "single app" share option is about video
+        // and isn't needed for playback capture.
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            mpm.createScreenCaptureIntent()
+        }
+        projectionLauncher.launch(intent)
+    }
+
+    private fun selectedApp(): LaunchableApp? = apps.getOrNull(spinner.selectedItemPosition)
+
+    private fun render() {
+        val s = CaptureState.session
+        val running = s != null
+        toggle.text = getString(if (running) R.string.stop else R.string.start_capture)
+        spinner.isEnabled = !running
+
+        val ip = NetUtils.wifiIpv4(this)
+        val server = CaptureState.server
+        val db = CaptureState.peakDbfs
+        val level = if (db.isInfinite()) "  -inf dBFS" else String.format(Locale.US, "%6.1f dBFS", db)
+        val bars = ((db + 60) / 6).toInt().coerceIn(0, 10)
+        val meter = "#".repeat(bars) + ".".repeat(10 - bars)
+
+        status.text = buildString {
+            appendLine("State:    " + if (running) "CAPTURING ${s.appLabel}" else "idle")
+            appendLine("Phone IP: ${ip ?: "no Wi-Fi"}")
+            appendLine("Stream:   " + (ip?.let { "http://$it:${CaptureService.PORT}/live.aac" } ?: "-"))
+            appendLine("Clients:  ${server?.clientCount ?: 0}")
+            appendLine("Served:   ${humanBytes(server?.totalBytesServed ?: 0)}")
+            if (running) {
+                appendLine("Encoded:  ${CaptureState.aacFrames.get()} AAC frames")
+                appendLine("Silence:  ${CaptureState.silenceBlocksInjected.get()} filler blocks")
+                appendLine("Level:    $level [$meter] " + if (CaptureState.audioDetected) "AUDIO" else "silent")
+            }
+            appendLine("Cast:     ${CaptureState.castStatus}")
+            appendLine("Receiver: ${BuildConfig.CAST_RECEIVER_APP_ID}")
+            CaptureState.lastError?.let { appendLine("Error:    $it") }
+        }
+    }
+
+    private fun humanBytes(b: Long): String = when {
+        b >= 1_048_576 -> String.format(Locale.US, "%.1f MB", b / 1_048_576.0)
+        b >= 1024 -> String.format(Locale.US, "%.1f KB", b / 1024.0)
+        else -> "$b B"
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private companion object {
+        const val TAG = "TinCan.Main"
+        const val PREF_APP = "selected_package"
+    }
+}
