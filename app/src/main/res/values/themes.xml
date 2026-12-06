@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AppCompat theme: MediaRouteButton needs an AppCompat theme with an opaque background. -->
+    <style name="Theme.TinCan" parent="Theme.AppCompat.DayNight.NoActionBar" />
+</resources>

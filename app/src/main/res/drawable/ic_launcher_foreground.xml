@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A tin can with sound waves. 108dp adaptive-icon canvas; artwork kept inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- can body -->
+    <path
+        android:fillColor="#C9D1D9"
+        android:pathData="M36,38 L60,38 L60,74 L36,74 Z" />
+    <!-- rims -->
+    <path
+        android:fillColor="#8B98A5"
+        android:pathData="M34,35 L62,35 L62,40 L34,40 Z M34,72 L62,72 L62,77 L34,77 Z" />
+    <!-- label band -->
+    <path
+        android:fillColor="#F0A030"
+        android:pathData="M36,48 L60,48 L60,62 L36,62 Z" />
+    <!-- sound waves -->
+    <path
+        android:pathData="M66,48 Q70,56 66,64 M71,43 Q78,56 71,69"
+        android:strokeWidth="3"
+        android:strokeColor="#F0A030"
+        android:strokeLineCap="round" />
+</vector>
