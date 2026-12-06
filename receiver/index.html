@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>TinCan Receiver</title>
+  <!-- Cast Application Framework (CAF) Web Receiver SDK -->
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: sans-serif; }
+    cast-media-player {
+      /* Default player UI shows metadata.title, which TinCan sets to "TinCan – <app name>". */
+      --background-color: #111;
+      --progress-color: #f0a030;
+      --splash-image: none;
+    }
+    #title {
+      position: absolute; top: 6%; left: 0; right: 0; text-align: center;
+      font-size: 42px; font-weight: bold; z-index: 10; text-shadow: 0 2px 8px #000;
+    }
+  </style>
+</head>
+<body>
+  <div id="title">TinCan</div>
+  <cast-media-player></cast-media-player>
+
+  <script>
+    const context = cast.framework.CastReceiverContext.getInstance();
+    const playerManager = context.getPlayerManager();
+    const titleEl = document.getElementById('title');
+    const log = (...args) => console.log('[TinCan]', ...args);
+
+    // Log and show the title of every LOAD. Debug with chrome://inspect (see README).
+    playerManager.setMessageInterceptor(
+      cast.framework.messages.MessageType.LOAD,
+      (request) => {
+        const media = request.media || {};
+        const title = (media.metadata && media.metadata.title) || 'TinCan';
+        log('LOAD', media.contentUrl || media.contentId, media.contentType, media.streamType, title);
+        titleEl.textContent = title;
+        return request;
+      });
+
+    playerManager.addEventListener(cast.framework.events.EventType.ERROR, (e) => {
+      log('ERROR', e.detailedErrorCode, e.error);
+    });
+    playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
+      log('load complete');
+    });
+
+    const options = new cast.framework.CastReceiverOptions();
+    // A live stream with no video: don't let the receiver time out and close the app.
+    options.disableIdleTimeout = true;
+    context.start(options);
+  </script>
+</body>
+</html>
