@@ -18,7 +18,12 @@ object NetUtils {
         val active = cm?.activeNetwork
         if (active != null) {
             val caps = cm.getNetworkCapabilities(active)
-            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+            // A VPN (e.g. Tailscale) also reports its underlying Wi-Fi transport, but its address
+            // is the tunnel's (100.x), which a Cast device can't reach. Fall through to wlan then.
+            if (caps != null &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            ) {
                 cm.getLinkProperties(active)?.linkAddresses
                     ?.map { it.address }
                     ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }

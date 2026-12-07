@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import androidx.mediarouter.app.MediaRouteButton
+import androidx.mediarouter.media.MediaRouteSelector
+import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
@@ -21,7 +23,8 @@ import java.util.concurrent.Executors
 /**
  * App-wide Cast glue. When a Cast session starts (or resumes) while capture is running, or when
  * capture starts while a session is connected, it loads http://<phone-ip>:8080/live.aac on the
- * receiver as a LIVE audio/aac stream. Every step is logged under the tag "TinCan.Cast":
+ * receiver as a LIVE audio/aac stream. Every step, including MediaRouter discovery (routes
+ * added/removed/selected), is logged under the tag "TinCan.Cast":
  *
  *   adb logcat -s TinCan.Cast
  */
@@ -34,6 +37,12 @@ object CastController {
     private var initStarted = false
     private var mediaCallbackClient: RemoteMediaClient? = null
     private var pendingButton: WeakReference<MediaRouteButton>? = null
+
+    private var mediaRouter: MediaRouter? = null
+    private var routeSelector: MediaRouteSelector? = null
+    /** True between [startDiscovery] and [stopDiscovery], i.e. while the UI is visible. */
+    private var discoveryWanted = false
+    private var activeScan = false
 
     /** Idempotent. Call from the main thread with any context. */
     fun init(context: Context, button: MediaRouteButton) {
@@ -54,6 +63,15 @@ object CastController {
                 pendingButton?.get()?.let(::setUpButton)
                 pendingButton = null
                 log("CastContext ready")
+                val selector = cc.mergedSelector
+                if (selector != null) {
+                    routeSelector = selector
+                    mediaRouter = MediaRouter.getInstance(appContext)
+                    logRoute("route selector: $selector")
+                    applyDiscovery()
+                } else {
+                    logError("CastContext has no route selector; device discovery unavailable")
+                }
                 cc.sessionManager.currentCastSession?.let { if (it.isConnected) loadIfReady("existing session") }
             }
             .addOnFailureListener { e ->
@@ -69,6 +87,66 @@ object CastController {
             logError("setUpMediaRouteButton failed: ${e.message}", e)
         }
     }
+
+    /** Ask MediaRouter to discover Cast devices. Call from Activity.onStart (main thread). */
+    fun startDiscovery() {
+        discoveryWanted = true
+        applyDiscovery()
+    }
+
+    /** Stop asking for discovery. Call from Activity.onStop (main thread). */
+    fun stopDiscovery() {
+        discoveryWanted = false
+        activeScan = false
+        applyDiscovery()
+    }
+
+    /**
+     * Kick an active scan, e.g. right after ACCESS_LOCAL_NETWORK is granted, so devices that were
+     * blocked show up without restarting the app. Lasts until [stopDiscovery]. Main thread.
+     */
+    fun rescan() {
+        logRoute("rescan requested (active scan)")
+        activeScan = true
+        applyDiscovery()
+    }
+
+    /** Cast devices MediaRouter can currently see (not the phone itself or Bluetooth). Main thread. */
+    fun discoveredDeviceCount(): Int {
+        val router = mediaRouter ?: return 0
+        val selector = routeSelector ?: return 0
+        return router.routes.count { isCastRoute(it, selector) }
+    }
+
+    private fun isCastRoute(route: MediaRouter.RouteInfo, selector: MediaRouteSelector) =
+        !route.isDefault && !route.isBluetooth && route.isEnabled && route.matchesSelector(selector)
+
+    private fun applyDiscovery() {
+        val router = mediaRouter ?: return
+        val selector = routeSelector ?: return
+        router.removeCallback(routeCallback)
+        if (discoveryWanted) {
+            var flags = MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
+            if (activeScan) flags = flags or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN
+            router.addCallback(selector, routeCallback, flags)
+            logRoute("discovery on (activeScan=$activeScan); ${discoveredDeviceCount()} device(s) known")
+        } else {
+            logRoute("discovery off")
+        }
+    }
+
+    private val routeCallback = object : MediaRouter.Callback() {
+        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) =
+            logRoute("route ADDED: ${routeName(route)} (now ${discoveredDeviceCount()} device(s))")
+        override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) =
+            logRoute("route REMOVED: ${routeName(route)} (now ${discoveredDeviceCount()} device(s))")
+        override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
+            logRoute("route SELECTED: ${routeName(route)} (reason=$reason)")
+        override fun onRouteUnselected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
+            logRoute("route UNSELECTED: ${routeName(route)} (reason=$reason)")
+    }
+
+    private fun routeName(route: MediaRouter.RouteInfo) = "\"${route.name}\" [${route.id}]"
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) = log("session starting on ${deviceName(session)}")
@@ -206,6 +284,11 @@ object CastController {
     private fun log(msg: String) {
         Log.i(TAG, msg)
         CaptureState.castStatus = msg
+    }
+
+    /** Discovery chatter goes to logcat only, so it doesn't overwrite the Cast status line. */
+    private fun logRoute(msg: String) {
+        Log.i(TAG, msg)
     }
 
     private fun logError(msg: String, e: Throwable? = null) {

@@ -2,13 +2,16 @@ package com.mattgeorge.tincan
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.AdapterView
@@ -35,7 +38,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinner: Spinner
     private lateinit var toggle: Button
     private lateinit var status: TextView
+    private lateinit var localNetworkPanel: View
     private var apps: List<LaunchableApp> = emptyList()
+
+    /** The user said no to ACCESS_LOCAL_NETWORK (or the system auto-denied it). */
+    private var localNetworkDenied = false
+    /** Last seen grant state, to rescan for Cast devices when it flips to granted. */
+    private var localNetworkWasGranted = false
 
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -51,6 +60,10 @@ class MainActivity : AppCompatActivity() {
             if (results[Manifest.permission.RECORD_AUDIO] == false) {
                 toast("RECORD_AUDIO is required to capture app audio")
             }
+            if (needsLocalNetworkPermission && results[Manifest.permission.ACCESS_LOCAL_NETWORK] == false) {
+                localNetworkDenied = true
+            }
+            render()
         }
 
     /** Each launch yields a fresh, single-use consent token that goes straight to the service. */
@@ -79,6 +92,9 @@ class MainActivity : AppCompatActivity() {
         spinner = findViewById(R.id.appSpinner)
         toggle = findViewById(R.id.toggleButton)
         status = findViewById(R.id.statusText)
+        localNetworkPanel = findViewById(R.id.localNetworkPanel)
+        findViewById<Button>(R.id.openSettingsButton).setOnClickListener { openAppSettings() }
+        localNetworkWasGranted = localNetworkGranted()
 
         apps = LaunchableApp.loadAll(packageManager, packageName)
         spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, apps)
@@ -102,11 +118,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        CastController.startDiscovery()
         handler.post(ticker)
     }
 
     override fun onStop() {
         handler.removeCallbacks(ticker)
+        CastController.stopDiscovery()
         super.onStop()
     }
 
@@ -114,8 +132,24 @@ class MainActivity : AppCompatActivity() {
         val wanted = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (needsLocalNetworkPermission) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
         }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
+    }
+
+    /** Android 17+ gates LAN access (incl. mDNS Cast discovery) behind a runtime permission. */
+    private val needsLocalNetworkPermission: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+
+    private fun localNetworkGranted(): Boolean =
+        !needsLocalNetworkPermission ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun openAppSettings() {
+        startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+        )
     }
 
     private fun requestCapture() {
@@ -148,6 +182,16 @@ class MainActivity : AppCompatActivity() {
         toggle.text = getString(if (running) R.string.stop else R.string.start_capture)
         spinner.isEnabled = !running
 
+        val localNet = localNetworkGranted()
+        if (localNet && !localNetworkWasGranted) {
+            // Granted just now (dialog or Settings): devices blocked so far need a fresh scan.
+            Log.i(TAG, "ACCESS_LOCAL_NETWORK granted; rescanning for Cast devices")
+            localNetworkDenied = false
+            CastController.rescan()
+        }
+        localNetworkWasGranted = localNet
+        localNetworkPanel.visibility = if (!localNet && localNetworkDenied) View.VISIBLE else View.GONE
+
         val ip = NetUtils.wifiIpv4(this)
         val server = CaptureState.server
         val db = CaptureState.peakDbfs
@@ -166,6 +210,14 @@ class MainActivity : AppCompatActivity() {
                 appendLine("Silence:  ${CaptureState.silenceBlocksInjected.get()} filler blocks")
                 appendLine("Level:    $level [$meter] " + if (CaptureState.audioDetected) "AUDIO" else "silent")
             }
+            appendLine(
+                "Local network: " + when {
+                    !needsLocalNetworkPermission -> "granted (no permission needed before Android 17)"
+                    localNet -> "granted"
+                    else -> "denied"
+                },
+            )
+            appendLine("Discovered devices: ${CastController.discoveredDeviceCount()}")
             appendLine("Cast:     ${CaptureState.castStatus}")
             appendLine("Receiver: ${BuildConfig.CAST_RECEIVER_APP_ID}")
             CaptureState.lastError?.let { appendLine("Error:    $it") }

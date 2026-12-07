@@ -58,23 +58,63 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
 
 ## Test checklist
 
-- [ ] Phone and laptop (and Chromecast) are on the **same Wi-Fi**.
-- [ ] Open TinCan and allow **microphone** (needed for any audio capture) and **notifications**.
-- [ ] Start **Musify** or **Jango** and start playing something.
-- [ ] In TinCan, pick that app in the dropdown.
-- [ ] Tap **Start capture**, then accept the "start recording/casting" dialog (choose the entire screen if asked).
+- [x] Phone and laptop (and Chromecast) are on the **same Wi-Fi**.
+- [x] Open TinCan and allow **microphone** (needed for any audio capture) and **notifications**.
+- [ ] On Android 17+, also allow **local network access** (the "find and connect to devices on your
+      local network" prompt). The status shows *Local network: granted*, and within a few seconds
+      *Discovered devices* is 1 or more. `adb logcat -s TinCan.Cast` shows `route ADDED: "<device>"`.
+      If you deny it, a "Local network access is needed to find Cast devices" note with an
+      **Open settings** button appears; grant it there and come back, and discovery restarts.
+- [x] Start **Musify** or **Jango** and start playing something.
+- [x] In TinCan, pick that app in the dropdown.
+- [x] Tap **Start capture**, then accept the "start recording/casting" dialog (choose the entire screen if asked).
       A "TinCan is capturing …" notification with a **Stop** action appears.
-- [ ] The status shows *State: CAPTURING*, the phone IP and the stream URL.
-- [ ] **Level meter:** with music playing, *Level* moves and shows **AUDIO**; pause the app and it shows
+- [x] The status shows *State: CAPTURING*, the phone IP and the stream URL.
+- [x] **Level meter:** with music playing, *Level* moves and shows **AUDIO**; pause the app and it shows
       *silent* while *Silence: N filler blocks* starts counting up.
-- [ ] On the laptop, open `http://<phone-ip>:8080/live.aac` in Chrome/Firefox (or VLC → *Open
+- [x] On the laptop, open `http://<phone-ip>:8080/live.aac` in Chrome/Firefox (or VLC → *Open
       Network Stream*). You should hear the app, a second or two behind the phone.
       *Clients* goes to 1 and *Served* counts up.
-- [ ] Also try `http://<phone-ip>:8080/status` for the JSON debug view.
+- [x] Also try `http://<phone-ip>:8080/status` for the JSON debug view.
 - [ ] Tap the **Cast** button and pick your Chromecast. The receiver should show
       "TinCan – <app name>" and play. Check `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
 - [ ] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
 - [ ] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
+
+## Troubleshooting
+
+### The Cast button finds no devices
+
+Check the status panel first:
+
+- **`Local network: denied`** (Android 17+). Apps that target API 37 can't reach the local network,
+  including the mDNS discovery that finds Cast devices, without the `ACCESS_LOCAL_NETWORK` runtime
+  permission. Tap **Open settings** in TinCan (or Settings → Apps → TinCan → Permissions) and allow
+  local network / nearby devices access, then return to TinCan. It rescans by itself.
+- **`Local network: granted` but `Discovered devices: 0`.** Watch discovery in logcat:
+  ```powershell
+  adb logcat -s TinCan.Cast
+  ```
+  You should see `discovery on …`, then a `route ADDED: "<device name>" …` line for each speaker or
+  Chromecast. If nothing appears, the phone can't see the devices on the network. Check that the phone
+  is on the same Wi-Fi as the Cast devices (not a guest network with client isolation), and check for
+  a VPN (next section).
+
+### Tailscale (or another VPN) is on
+
+With Tailscale active, the phone's traffic can go through the tunnel, so neither TinCan nor any other
+cast app can find speakers on the home Wi-Fi. Pick one:
+
+- **Split-tunnel the cast apps:** in the Tailscale app → Settings → **App-based split tunneling**,
+  exclude **TinCan** and the cast apps (e.g. Google Home, YouTube Music) so their traffic stays on
+  the local network.
+- **Using an exit node:** turn on **Allow LAN access** (in the exit node menu) so local devices stay
+  reachable.
+- Or turn off **Use Tailscale subnets** on the phone if an advertised subnet route covers your home LAN.
+
+The Chromecast also has to reach the phone's stream URL (`http://<phone-ip>:8080/live.aac`), which
+must be the phone's **Wi-Fi** address, not its Tailscale `100.x` address. TinCan always uses the
+Wi-Fi IPv4 shown as *Phone IP*.
 
 ## Known limitations
 

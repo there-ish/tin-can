@@ -4,6 +4,8 @@
     <string name="pick_app">App to capture</string>
     <string name="start_capture">Start capture</string>
     <string name="stop">Stop</string>
+    <string name="local_network_needed">Local network access is needed to find Cast devices</string>
+    <string name="open_settings">Open settings</string>
     <string name="notif_channel">Audio capture</string>
     <string name="notif_title">TinCan is capturing %1$s</string>
     <string name="notif_text">Streaming on %1$s</string>
