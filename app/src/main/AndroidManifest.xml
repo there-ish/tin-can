@@ -50,6 +50,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- Notification access: only so MediaSessionManager.getActiveSessions() lets us follow
+             the source app's media session. Tin Can doesn't read notifications. -->
+        <service
+            android:name=".TinCanNotificationListener"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.mattgeorge.tincan.CastOptionsProvider" />

@@ -7,5 +7,6 @@ class TinCanApp : Application() {
         super.onCreate()
         // A fresh process means no capture is running: undo a mute left behind by a crash.
         PhoneMuter.restoreAfterCrash(this)
+        SourceSessionWatcher.init(this)
     }
 }

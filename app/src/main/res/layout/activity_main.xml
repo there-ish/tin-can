@@ -57,6 +57,51 @@
             android:layout_marginTop="8dp"
             android:text="@string/start_capture" />
 
+        <!-- Onboarding: shown until notification access is granted -->
+        <LinearLayout
+            android:id="@+id/notificationAccessCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/notif_access_title"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/notif_access_why" />
+
+            <Button
+                android:id="@+id/notificationAccessButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/notif_access_open" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/notif_access_restricted" />
+
+            <Button
+                android:id="@+id/appInfoButton"
+                style="?attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/open_app_info" />
+        </LinearLayout>
+
         <!-- Shown when ACCESS_LOCAL_NETWORK is denied (Android 17+) -->
         <LinearLayout
             android:id="@+id/localNetworkPanel"

@@ -137,7 +137,7 @@ class CaptureService : Service() {
         }
 
         // 4) HTTP server, then encoder + capture thread.
-        val srv = StreamServer(PORT, ::statusJson)
+        val srv = StreamServer(PORT, ::statusJson) { SourceSessionWatcher.current.art?.jpeg }
         try {
             srv.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true)
         } catch (e: Exception) {
@@ -163,6 +163,7 @@ class CaptureService : Service() {
         running = true
         captureThread = Thread({ captureLoop(record, encoder) }, "TinCan-capture").also { it.start() }
 
+        SourceSessionWatcher.follow(pkg)
         CaptureState.setSession(CaptureState.Session(label, pkg, uid, PORT))
         notificationLabel = label
         CastController.addVolumeListener(castVolumeListener)
@@ -342,6 +343,17 @@ class CaptureService : Service() {
                         put("connectedSec", (System.currentTimeMillis() - c.connectedAtMs) / 1000)
                     })
                 }
+            })
+            val np = SourceSessionWatcher.current
+            put("source", JSONObject().apply {
+                put("notificationAccess", SourceSessionWatcher.hasAccess)
+                put("hasSession", np.hasSession)
+                put("playing", np.playing)
+                put("title", np.title ?: JSONObject.NULL)
+                put("artist", np.artist ?: JSONObject.NULL)
+                put("album", np.album ?: JSONObject.NULL)
+                put("artJpegBytes", np.art?.jpeg?.size ?: 0)
+                put("artDataUrlChars", np.art?.dataUrl?.length ?: 0)
             })
             put("cast", CaptureState.castStatus)
             put("castReceiverAppId", BuildConfig.CAST_RECEIVER_APP_ID)

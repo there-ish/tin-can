@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicLong
  * Tiny HTTP server for the live stream.
  *
  *  GET /live.aac  endless chunked `audio/aac` (ADTS) response, no Content-Length.
+ *  GET /art.jpg   current album art of the source app (JPEG, at most 400 px), or 404.
+ *                 Callers add ?v=<hash> so each picture gets its own URL; the query is ignored.
  *  GET /status    JSON snapshot for debugging (built by [statusJson]).
  *
  * Each listener gets its own [ClientStream] with a bounded drop-oldest queue; [broadcast] fans
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 class StreamServer(
     port: Int,
     private val statusJson: () -> String,
+    private val artJpeg: () -> ByteArray? = { null },
 ) : NanoHTTPD(port) {
 
     private val clients = CopyOnWriteArraySet<ClientStream>()
@@ -40,20 +43,32 @@ class StreamServer(
         Log.d(TAG, "${session.method} $path from ${session.remoteIpAddress}")
         return when (path) {
             "/live.aac" -> liveResponse(session)
+            "/art.jpg" -> artResponse()
             "/status" -> newFixedLengthResponse(Response.Status.OK, "application/json", statusJson())
                 .withCommonHeaders()
             "/" -> newFixedLengthResponse(
                 Response.Status.OK, "text/plain",
-                "Tin Can\n\n/live.aac  live AAC (ADTS) stream\n/status    JSON status\n",
+                "Tin Can\n\n/live.aac  live AAC (ADTS) stream\n/art.jpg   album art\n/status    JSON status\n",
             )
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found\n")
         }
     }
 
     private fun liveResponse(session: IHTTPSession): Response {
+        val client = addClient(session.remoteIpAddress ?: "?")
+        Log.i(TAG, "client #${client.id} (${client.remote}) joined, ua=${session.headers["user-agent"]}")
+        return newChunkedResponse(Response.Status.OK, "audio/aac", client).withCommonHeaders()
+    }
+
+    /**
+     * A new listener starts at the LIVE EDGE: its queue starts empty and only receives frames
+     * broadcast after it joined, so there is no backlog to replay. The receiver relies on this
+     * when it reconnects on play (instant resume without old audio).
+     */
+    internal fun addClient(remote: String): ClientStream {
         val client = ClientStream(
             id = nextId.getAndIncrement(),
-            remote = session.remoteIpAddress ?: "?",
+            remote = remote,
             capacityFrames = CLIENT_QUEUE_FRAMES,
         ) { closed ->
             if (clients.remove(closed)) {
@@ -63,8 +78,14 @@ class StreamServer(
             }
         }
         clients.add(client)
-        Log.i(TAG, "client #${client.id} (${client.remote}) joined, ua=${session.headers["user-agent"]}")
-        return newChunkedResponse(Response.Status.OK, "audio/aac", client).withCommonHeaders()
+        return client
+    }
+
+    private fun artResponse(): Response {
+        val jpeg = artJpeg()
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "No art\n").withCommonHeaders()
+        return newFixedLengthResponse(Response.Status.OK, "image/jpeg", jpeg.inputStream(), jpeg.size.toLong())
+            .withCommonHeaders()
     }
 
     private fun Response.withCommonHeaders(): Response = apply {

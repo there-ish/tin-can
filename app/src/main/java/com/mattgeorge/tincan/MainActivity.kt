@@ -2,6 +2,7 @@ package com.mattgeorge.tincan
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
@@ -41,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggle: Button
     private lateinit var status: TextView
     private lateinit var localNetworkPanel: View
+    private lateinit var notificationAccessCard: View
     private lateinit var volumePopup: CastVolumePopup
     private var apps: List<LaunchableApp> = emptyList()
 
@@ -97,6 +99,9 @@ class MainActivity : AppCompatActivity() {
         status = findViewById(R.id.statusText)
         localNetworkPanel = findViewById(R.id.localNetworkPanel)
         findViewById<Button>(R.id.openSettingsButton).setOnClickListener { openAppSettings() }
+        notificationAccessCard = findViewById(R.id.notificationAccessCard)
+        findViewById<Button>(R.id.notificationAccessButton).setOnClickListener { openNotificationAccess() }
+        findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppSettings() }
         localNetworkWasGranted = localNetworkGranted()
 
         apps = LaunchableApp.loadAll(packageManager, packageName)
@@ -104,9 +109,12 @@ class MainActivity : AppCompatActivity() {
         val prefs = getPreferences(MODE_PRIVATE)
         val savedIndex = apps.indexOfFirst { it.packageName == prefs.getString(PREF_APP, null) }
         if (savedIndex >= 0) spinner.setSelection(savedIndex)
+        CaptureState.session?.let { SourceSessionWatcher.follow(it.packageName) }
+            ?: SourceSessionWatcher.follow(selectedApp()?.packageName)
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 prefs.edit { putString(PREF_APP, apps[position].packageName) }
+                if (!CaptureState.isRunning) SourceSessionWatcher.follow(apps[position].packageName)
             }
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
@@ -150,6 +158,12 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Back from the notification access screen, maybe with access granted.
+        SourceSessionWatcher.refresh()
+    }
+
     override fun onStop() {
         volumePopup.dismiss()
         handler.removeCallbacks(ticker)
@@ -179,6 +193,24 @@ class MainActivity : AppCompatActivity() {
         startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
         )
+    }
+
+    /** Straight to Tin Can's switch where the system supports it, else the list of apps. */
+    private fun openNotificationAccess() {
+        val list = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            startActivity(list)
+            return
+        }
+        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+            TinCanNotificationListener.component(this).flattenToString(),
+        )
+        try {
+            startActivity(detail)
+        } catch (_: ActivityNotFoundException) {
+            startActivity(list)
+        }
     }
 
     private fun requestCapture() {
@@ -220,6 +252,8 @@ class MainActivity : AppCompatActivity() {
         }
         localNetworkWasGranted = localNet
         localNetworkPanel.visibility = if (!localNet && localNetworkDenied) View.VISIBLE else View.GONE
+        notificationAccessCard.visibility =
+            if (TinCanNotificationListener.isGranted(this)) View.GONE else View.VISIBLE
 
         val ip = NetUtils.wifiIpv4(this)
         val server = CaptureState.server
@@ -246,6 +280,18 @@ class MainActivity : AppCompatActivity() {
                     else -> "denied"
                 },
             )
+            val np = SourceSessionWatcher.current
+            appendLine(
+                "Source:   " + when {
+                    !SourceSessionWatcher.hasAccess -> "no notification access"
+                    !np.hasSession -> "no media session from ${np.packageName ?: "-"}"
+                    else -> (if (np.playing) "PLAYING" else "paused") + " \"${np.title ?: "?"}\""
+                },
+            )
+            np.art?.let {
+                appendLine("Art:      ${it.bitmap.width}x${it.bitmap.height}, ${humanBytes(it.jpeg.size.toLong())}, " +
+                    "data URL ${it.dataUrl?.let { u -> humanBytes(u.length.toLong()) } ?: "too big"}")
+            }
             appendLine("Discovered devices: ${CastController.discoveredDeviceCount()}")
             appendLine("Cast:     ${CaptureState.castStatus}")
             appendLine(
