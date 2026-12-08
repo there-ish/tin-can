@@ -29,23 +29,30 @@ class PhoneMuter(private val context: Context) {
         if (key == AppSettings.KEY_MUTE_PHONE) sync()
     }
     private val castListener: () -> Unit = { sync() }
+    private var sourceWasPlaying = SourceSessionWatcher.current.playing
+    private val sourceListener: (SourceSessionWatcher.NowPlaying) -> Unit = { np ->
+        // While the source is paused our media session is paused too, so a volume key may have
+        // raised the phone volume instead of the Cast volume. Mute again when the music resumes.
+        if (np.playing && !sourceWasPlaying) reapply("source resumed")
+        sourceWasPlaying = np.playing
+    }
 
     fun start() {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         CastController.addVolumeListener(castListener)
-        active = this
+        SourceSessionWatcher.addListener(sourceListener)
         sync()
     }
 
     fun release() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
         CastController.removeVolumeListener(castListener)
-        if (active === this) active = null
+        SourceSessionWatcher.removeListener(sourceListener)
         unmute("capture stopped")
     }
 
     /** Mute again if something (e.g. a volume key while the source was paused) raised it. */
-    fun reapply(reason: String) {
+    private fun reapply(reason: String) {
         if (!muted) return
         val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         if (now != 0) {
@@ -79,10 +86,6 @@ class PhoneMuter(private val context: Context) {
     companion object {
         private const val TAG = "TinCan.Main"
         private const val KEY_SAVED_VOLUME = "muted_saved_music_volume"
-
-        /** The muter of the running capture, if any. Main thread. */
-        var active: PhoneMuter? = null
-            private set
 
         private fun savedVolume(prefs: SharedPreferences) = prefs.getInt(KEY_SAVED_VOLUME, -1)
 
