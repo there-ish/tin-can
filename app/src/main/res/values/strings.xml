@@ -21,6 +21,14 @@
     <string name="notif_access_open">Allow notification access</string>
     <string name="notif_access_restricted">Switch greyed out, or a \"Restricted setting\" message? Android blocks this for apps installed outside the Play Store. Open App info, tap ⋮ (top right) → <b>Allow restricted settings</b>, confirm, then come back and tap the button above again.</string>
     <string name="open_app_info">Open App info</string>
+    <string name="np_art">Album art</string>
+    <string name="np_previous">Previous</string>
+    <string name="np_play">Play</string>
+    <string name="np_pause">Pause</string>
+    <string name="np_next">Next</string>
+    <string name="np_no_session">Nothing playing in %1$s yet. Open it and start playing.</string>
+    <string name="np_no_app">Pick an app to capture.</string>
+    <string name="np_unknown_title">Unknown track</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="cast_volume_percent">%1$d%%</string>

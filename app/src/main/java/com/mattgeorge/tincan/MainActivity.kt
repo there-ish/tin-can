@@ -19,6 +19,8 @@ import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -43,6 +45,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var localNetworkPanel: View
     private lateinit var notificationAccessCard: View
+    private lateinit var nowPlayingCard: View
+    private lateinit var npArt: ImageView
+    private lateinit var npTitle: TextView
+    private lateinit var npArtist: TextView
+    private lateinit var npPlayPause: ImageButton
+    /** Art currently shown, so the bitmap is only set when it changes. */
+    private var shownArt: AlbumArt? = null
+    private var shownArtSet = false
+    private val nowPlayingListener: (SourceSessionWatcher.NowPlaying) -> Unit = { renderNowPlaying() }
     private lateinit var volumePopup: CastVolumePopup
     private var apps: List<LaunchableApp> = emptyList()
 
@@ -100,6 +111,14 @@ class MainActivity : AppCompatActivity() {
         localNetworkPanel = findViewById(R.id.localNetworkPanel)
         findViewById<Button>(R.id.openSettingsButton).setOnClickListener { openAppSettings() }
         notificationAccessCard = findViewById(R.id.notificationAccessCard)
+        nowPlayingCard = findViewById(R.id.nowPlayingCard)
+        npArt = findViewById(R.id.npArt)
+        npTitle = findViewById(R.id.npTitle)
+        npArtist = findViewById(R.id.npArtist)
+        npPlayPause = findViewById(R.id.npPlayPause)
+        findViewById<View>(R.id.npPrevious).setOnClickListener { SourceSessionWatcher.previous() }
+        npPlayPause.setOnClickListener { SourceSessionWatcher.togglePlayPause() }
+        findViewById<View>(R.id.npNext).setOnClickListener { SourceSessionWatcher.next() }
         findViewById<Button>(R.id.notificationAccessButton).setOnClickListener { openNotificationAccess() }
         findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppSettings() }
         localNetworkWasGranted = localNetworkGranted()
@@ -136,6 +155,7 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         CastController.startDiscovery()
         handler.post(ticker)
+        SourceSessionWatcher.addListener(nowPlayingListener)
     }
 
     /**
@@ -167,6 +187,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         volumePopup.dismiss()
         handler.removeCallbacks(ticker)
+        SourceSessionWatcher.removeListener(nowPlayingListener)
         CastController.stopDiscovery()
         super.onStop()
     }
@@ -254,6 +275,7 @@ class MainActivity : AppCompatActivity() {
         localNetworkPanel.visibility = if (!localNet && localNetworkDenied) View.VISIBLE else View.GONE
         notificationAccessCard.visibility =
             if (TinCanNotificationListener.isGranted(this)) View.GONE else View.VISIBLE
+        renderNowPlaying()
 
         val ip = NetUtils.wifiIpv4(this)
         val server = CaptureState.server
@@ -308,6 +330,52 @@ class MainActivity : AppCompatActivity() {
             )
             ReceiverLink.receiverStats?.let { appendLine("Receiver player: $it") }
             CaptureState.lastError?.let { appendLine("Error:    $it") }
+        }
+    }
+
+    /** Now-playing card: the source app's track, art and controls. */
+    private fun renderNowPlaying() {
+        val np = SourceSessionWatcher.current
+        if (!SourceSessionWatcher.hasAccess) {
+            nowPlayingCard.visibility = View.GONE
+            return
+        }
+        nowPlayingCard.visibility = View.VISIBLE
+        val appLabel = apps.firstOrNull { it.packageName == np.packageName }?.label
+        when {
+            np.packageName == null -> {
+                npTitle.text = getString(R.string.np_no_app)
+                npArtist.text = ""
+            }
+            !np.hasSession -> {
+                npTitle.text = getString(R.string.np_no_session, appLabel ?: np.packageName)
+                npArtist.text = ""
+            }
+            else -> {
+                npTitle.text = np.title ?: getString(R.string.np_unknown_title)
+                npArtist.text = listOfNotNull(np.artist, appLabel).joinToString(" · ")
+            }
+        }
+        val controls = np.hasSession
+        for (id in intArrayOf(R.id.npPrevious, R.id.npPlayPause, R.id.npNext)) {
+            findViewById<View>(id).apply {
+                isEnabled = controls
+                alpha = if (controls) 1f else 0.4f
+            }
+        }
+        npPlayPause.setImageResource(if (np.playing) R.drawable.ic_np_pause else R.drawable.ic_np_play)
+        npPlayPause.contentDescription = getString(if (np.playing) R.string.np_pause else R.string.np_play)
+        if (!shownArtSet || np.art !== shownArt) {
+            shownArt = np.art
+            shownArtSet = true
+            val art = np.art
+            if (art != null) {
+                npArt.setImageBitmap(art.bitmap)
+                npArt.scaleType = ImageView.ScaleType.CENTER_CROP
+            } else {
+                npArt.setImageResource(R.drawable.ic_np_music)
+                npArt.scaleType = ImageView.ScaleType.CENTER
+            }
         }
     }
 

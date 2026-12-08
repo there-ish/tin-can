@@ -57,6 +57,85 @@
             android:layout_marginTop="8dp"
             android:text="@string/start_capture" />
 
+        <!-- Now playing in the source app (needs notification access) -->
+        <LinearLayout
+            android:id="@+id/nowPlayingCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:background="@drawable/bg_card"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/npArt"
+                android:layout_width="96dp"
+                android:layout_height="96dp"
+                android:background="?android:attr/colorControlHighlight"
+                android:contentDescription="@string/np_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_np_music" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/npTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/npArtist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1" />
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <ImageButton
+                        android:id="@+id/npPrevious"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/np_previous"
+                        android:src="@drawable/ic_np_previous" />
+
+                    <ImageButton
+                        android:id="@+id/npPlayPause"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/np_play"
+                        android:src="@drawable/ic_np_play" />
+
+                    <ImageButton
+                        android:id="@+id/npNext"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/np_next"
+                        android:src="@drawable/ic_np_next" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Onboarding: shown until notification access is granted -->
         <LinearLayout
             android:id="@+id/notificationAccessCard"
