@@ -2,55 +2,445 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tin Can Receiver</title>
   <!-- Cast Application Framework (CAF) Web Receiver SDK -->
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <style>
-    html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: sans-serif; }
-    cast-media-player {
-      /* Default player UI shows metadata.title, which Tin Can sets to "Tin Can – <app name>". */
-      --background-color: #111;
-      --progress-color: #f0a030;
-      --splash-image: none;
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: #0d0f12; color: #f2f2f2;
+      font-family: "Google Sans", Roboto, "Helvetica Neue", Arial, sans-serif;
     }
+    /* The media element only plays audio; Tin Can draws its own screen. */
+    #media { display: none; }
+
+    #bg {
+      position: fixed; inset: -10%; background-size: cover; background-position: center;
+      filter: blur(60px) brightness(0.35) saturate(1.2); opacity: 0; transition: opacity 0.8s;
+    }
+    body.has-art #bg { opacity: 1; }
+
+    #now {
+      position: relative; height: 100%; box-sizing: border-box;
+      display: flex; align-items: center; gap: 5vw; padding: 7vh 7vw 12vh;
+    }
+    #artWrap {
+      position: relative; flex: none;
+      width: min(62vh, 42vw); height: min(62vh, 42vw);
+      border-radius: 2vh; overflow: hidden; background: #1c2027;
+      box-shadow: 0 2vh 6vh rgba(0, 0, 0, 0.6);
+      transition: filter 0.4s, transform 0.4s;
+    }
+    #art { width: 100%; height: 100%; object-fit: cover; display: none; }
+    body.has-art #art { display: block; }
+    #placeholder {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 18vh; color: #3a414d;
+    }
+    body.has-art #placeholder { display: none; }
+
+    #info { flex: 1; min-width: 0; }
     #title {
-      position: absolute; top: 6%; left: 0; right: 0; text-align: center;
-      font-size: 42px; font-weight: bold; z-index: 10; text-shadow: 0 2px 8px #000;
+      font-size: 7vh; font-weight: 700; line-height: 1.15;
+      display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    #artist { margin-top: 2vh; font-size: 4.5vh; color: #c9ced6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #album { margin-top: 1vh; font-size: 3.4vh; color: #8a929e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Paused: dim the art and show a badge. */
+    #pausedBadge {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      padding: 1.2vh 3vh; border-radius: 10vh; background: rgba(0, 0, 0, 0.7);
+      font-size: 3.6vh; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase;
+      display: none;
+    }
+    body.paused #artWrap { filter: grayscale(0.6) brightness(0.6); transform: scale(0.97); }
+    body.paused #pausedBadge { display: block; }
+
+    /* Touch controls (Nest Hub and other smart displays only). */
+    #controls { display: none; margin-top: 5vh; gap: 4vw; align-items: center; }
+    body.touch #controls { display: flex; }
+    #controls button {
+      width: 13vh; height: 13vh; border: none; border-radius: 50%;
+      background: rgba(255, 255, 255, 0.12); color: #fff; padding: 0;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #controls button:active { background: rgba(255, 255, 255, 0.3); }
+    #controls button.main { width: 17vh; height: 17vh; background: #f0a030; color: #111; }
+    #controls svg { width: 45%; height: 45%; fill: currentColor; }
+    #iconPlay { display: none; }
+    body.paused #iconPlay { display: block; }
+    body.paused #iconPause { display: none; }
+
+    /* Idle: nothing loaded yet. */
+    #idle {
+      position: absolute; inset: 0; display: none;
+      flex-direction: column; align-items: center; justify-content: center; gap: 2vh;
+    }
+    #idle .name { font-size: 12vh; font-weight: 700; }
+    #idle .hint { font-size: 4vh; color: #8a929e; }
+    body.idle #idle { display: flex; }
+    body.idle #now, body.idle footer { display: none; }
+
+    footer {
+      position: absolute; left: 0; right: 0; bottom: 4vh; text-align: center;
+      font-size: 2.8vh; letter-spacing: 0.3em; text-transform: uppercase; color: #6b7380;
     }
   </style>
 </head>
-<body>
-  <div id="title">Tin Can</div>
-  <cast-media-player></cast-media-player>
+<body class="idle">
+  <video id="media"></video>
+  <div id="bg"></div>
+
+  <main id="now">
+    <div id="artWrap">
+      <img id="art" alt="">
+      <div id="placeholder">&#9835;</div>
+      <div id="pausedBadge">Paused</div>
+    </div>
+    <div id="info">
+      <div id="title">Tin Can</div>
+      <div id="artist"></div>
+      <div id="album"></div>
+      <div id="controls">
+        <button data-action="previous" aria-label="Previous">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button class="main" data-action="toggle" aria-label="Play or pause">
+          <svg id="iconPause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          <svg id="iconPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button data-action="next" aria-label="Next">
+          <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <div id="idle">
+    <div class="name">Tin Can</div>
+    <div class="hint">Waiting for the phone&hellip;</div>
+  </div>
+
+  <footer>Tin Can</footer>
 
   <script>
-    const context = cast.framework.CastReceiverContext.getInstance();
+    'use strict';
+    // Must match ReceiverMessages.NAMESPACE in the app.
+    const NS = 'urn:x-cast:com.thereish.tincan';
+
+    // Latency tuning. The CAF player plays this progressive stream through the browser's own
+    // media pipeline, which has no "target latency" setting, so we watch how much audio sits in
+    // the buffer and play slightly fast while it's above CATCH_UP_START seconds.
+    const CATCH_UP = true;
+    const CATCH_UP_START = 1.6;   // seconds buffered ahead of the playhead
+    const CATCH_UP_STOP = 1.0;
+    const CATCH_UP_RATE = 1.08;
+    const CATCH_UP_GIVE_UP_MS = 45000; // no progress in this long: the numbers can't be trusted
+
+    const cf = cast.framework;
+    const MT = cf.messages.MessageType;
+    const PS = cf.messages.PlayerState;
+    const context = cf.CastReceiverContext.getInstance();
     const playerManager = context.getPlayerManager();
-    const titleEl = document.getElementById('title');
+    const media = document.getElementById('media');
+    const $ = (id) => document.getElementById(id);
     const log = (...args) => console.log('[TinCan]', ...args);
 
-    // Log and show the title of every LOAD. Debug with chrome://inspect (see README).
-    playerManager.setMessageInterceptor(
-      cast.framework.messages.MessageType.LOAD,
-      (request) => {
-        const media = request.media || {};
-        const title = (media.metadata && media.metadata.title) || 'Tin Can';
-        log('LOAD', media.contentUrl || media.contentId, media.contentType, media.streamType, title);
-        titleEl.textContent = title;
-        return request;
+    playerManager.setMediaElement(media);
+
+    // ---- state ----
+    const track = { title: null, artist: null, album: null, artDataUrl: null, artUrl: null };
+    let appLabel = null;
+    /** Phone says the source app is playing. */
+    let sourcePlaying = true;
+    /** The phone has talked to us on NS, so commands go to it instead of the local player. */
+    let phoneControls = false;
+    /** Track info came over NS (newer than whatever a LOAD carries). */
+    let channelMetadata = false;
+    /** Last LOADed media (for reconnecting at the live edge). */
+    let lastMedia = null;
+    /** Between a LOAD and its completion (or error): don't start another one. */
+    let loading = false;
+    let loadingAt = 0;
+
+    // ---- UI ----
+    function render() {
+      const loaded = !!lastMedia;
+      const hasText = !!(track.title || appLabel);
+      document.body.classList.toggle('idle', !loaded && !hasText);
+      const paused = phoneControls ? !sourcePlaying : playerManager.getPlayerState() === PS.PAUSED;
+      document.body.classList.toggle('paused', paused);
+
+      $('title').textContent = track.title || (appLabel ? 'Tin Can – ' + appLabel : 'Tin Can');
+      $('artist').textContent = track.artist || '';
+      $('album').textContent = track.album || '';
+      const art = track.artDataUrl;
+      document.body.classList.toggle('has-art', !!art);
+      if (art) {
+        if ($('art').src !== art) $('art').src = art;
+        $('bg').style.backgroundImage = 'url("' + art + '")';
+      } else {
+        $('art').removeAttribute('src');
+        $('bg').style.backgroundImage = 'none';
+      }
+    }
+
+    // ---- CAF media information (Google Home app, Nest Hub, Cast notification) ----
+    function cafMetadata() {
+      const md = new cf.messages.MusicTrackMediaMetadata();
+      md.title = track.title || (appLabel ? 'Tin Can – ' + appLabel : 'Tin Can');
+      if (track.artist) md.artist = track.artist;
+      if (track.album) md.albumName = track.album;
+      // http URL from the phone: fine for Google Home / the sender, but this https page can't
+      // show it, so our own UI uses artDataUrl instead.
+      if (track.artUrl) md.images = [new cf.messages.Image(track.artUrl)];
+      return md;
+    }
+
+    function pushCafMetadata() {
+      const info = playerManager.getMediaInformation();
+      if (!info) return; // applied on the next LOAD
+      info.metadata = cafMetadata();
+      playerManager.setMediaInformation(info, true);
+    }
+
+    function setSupportedCommands() {
+      const C = cf.messages.Command;
+      playerManager.setSupportedMediaCommands(C.PAUSE | C.STREAM_VOLUME | C.STREAM_MUTE | C.QUEUE_NEXT | C.QUEUE_PREV, true);
+    }
+
+    // ---- phone -> receiver ----
+    context.addCustomMessageListener(NS, (event) => {
+      let msg = event.data;
+      if (typeof msg === 'string') {
+        try { msg = JSON.parse(msg); } catch (e) { log('bad message', msg); return; }
+      }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'metadata') {
+        track.title = msg.title || null;
+        track.artist = msg.artist || null;
+        track.album = msg.album || null;
+        track.artDataUrl = msg.artDataUrl || null;
+        track.artUrl = msg.artUrl || null;
+        log('metadata', track.title, '/', track.artist, 'art', track.artDataUrl ? track.artDataUrl.length + ' chars' : 'none');
+        phoneControls = true;
+        channelMetadata = true;
+        render();
+        pushCafMetadata();
+      } else if (msg.type === 'state') {
+        phoneControls = true;
+        onSourceState(msg.playing === true);
+      }
+    });
+
+    /** The source app paused or resumed on the phone. */
+    function onSourceState(playing) {
+      sourcePlaying = playing;
+      const ps = playerManager.getPlayerState();
+      log('state playing=' + playing + ' (player ' + ps + ')');
+      if (!playing) {
+        // Stop at once instead of playing out seconds of buffered audio.
+        if (ps === PS.PLAYING || ps === PS.BUFFERING) playerManager.pause();
+      } else if (!(loading && Date.now() - loadingAt < 10000) && (ps === PS.PAUSED || ps === PS.IDLE)) {
+        // Reconnect so playback restarts at the live edge, not from stale buffered audio.
+        reloadLive();
+      }
+      render();
+    }
+
+    /** LOAD the same stream again with a fresh URL: the phone's server starts it at the live edge. */
+    function reloadLive() {
+      if (!lastMedia) { log('reload: nothing loaded yet'); return; }
+      const base = String(lastMedia.contentUrl || lastMedia.contentId).split('?')[0];
+      const info = new cf.messages.MediaInformation();
+      info.contentId = base;
+      info.contentUrl = base + '?t=' + Date.now();
+      info.contentType = lastMedia.contentType || 'audio/aac';
+      info.streamType = cf.messages.StreamType.LIVE;
+      info.metadata = cafMetadata();
+      info.customData = lastMedia.customData;
+      const req = new cf.messages.LoadRequestData();
+      req.media = info;
+      req.autoplay = true;
+      log('reload at live edge', info.contentUrl);
+      playerManager.load(req).catch((e) => log('reload failed', e));
+    }
+
+    // ---- receiver -> phone ----
+    function sendCommand(action) {
+      log('command ->', action);
+      try {
+        context.sendCustomMessage(NS, undefined, { type: 'command', action: action });
+      } catch (e) {
+        log('sendCustomMessage failed', e);
+      }
+    }
+
+    /**
+     * Play/pause/next/previous from Google Home, Nest Hub, the Cast notification or a voice
+     * command: ask the phone to do it in the source app. The phone's "state" reply then drives
+     * the player. Without the Tin Can phone app, act like a normal receiver.
+     */
+    function forwardToPhone(action) {
+      return (request) => {
+        if (!phoneControls) return request;
+        sendCommand(action);
+        return null; // don't let the player act on it itself
+      };
+    }
+
+    playerManager.setMessageInterceptor(MT.PAUSE, forwardToPhone('pause'));
+    playerManager.setMessageInterceptor(MT.PLAY, forwardToPhone('play'));
+    playerManager.setMessageInterceptor(MT.QUEUE_UPDATE, (request) => {
+      if (!phoneControls || !request.jump) return request;
+      sendCommand(request.jump > 0 ? 'next' : 'previous');
+      return null;
+    });
+    // Some SDK versions have dedicated next/previous messages.
+    if (MT.QUEUE_NEXT) playerManager.setMessageInterceptor(MT.QUEUE_NEXT, forwardToPhone('next'));
+    if (MT.QUEUE_PREV) playerManager.setMessageInterceptor(MT.QUEUE_PREV, forwardToPhone('previous'));
+
+    // Touch buttons (smart displays).
+    document.querySelectorAll('#controls button').forEach((b) => {
+      b.addEventListener('click', () => {
+        let action = b.dataset.action;
+        if (action === 'toggle') {
+          const paused = phoneControls ? !sourcePlaying : playerManager.getPlayerState() === PS.PAUSED;
+          action = paused ? 'play' : 'pause';
+        }
+        if (phoneControls) {
+          sendCommand(action);
+        } else if (action === 'pause') {
+          playerManager.pause();
+        } else if (action === 'play') {
+          playerManager.play();
+        }
       });
-
-    playerManager.addEventListener(cast.framework.events.EventType.ERROR, (e) => {
-      log('ERROR', e.detailedErrorCode, e.error);
     });
-    playerManager.addEventListener(cast.framework.events.EventType.PLAYER_LOAD_COMPLETE, () => {
+
+    // ---- LOAD (from the phone, or our own reloadLive) ----
+    playerManager.setMessageInterceptor(MT.LOAD, (request) => {
+      const m = request.media || {};
+      lastMedia = m;
+      loading = true;
+      loadingAt = Date.now();
+      if (m.customData && m.customData.appLabel) appLabel = m.customData.appLabel;
+      if (channelMetadata) {
+        // The phone's channel is newer than the LOAD's metadata.
+        m.metadata = cafMetadata();
+      } else if (m.metadata) {
+        // No channel (yet): show what the LOAD carries (http art can't be shown here).
+        track.title = m.metadata.title || null;
+        track.artist = m.metadata.artist || null;
+        track.album = m.metadata.albumName || null;
+      }
+      log('LOAD', m.contentUrl || m.contentId, m.contentType, m.streamType, (m.metadata && m.metadata.title) || '');
+      render();
+      return request;
+    });
+
+    playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => {
       log('load complete');
+      loading = false;
+      setSupportedCommands();
+      // A LOAD that raced with a pause: don't play while the source is paused.
+      if (phoneControls && !sourcePlaying) playerManager.pause();
+      media.playbackRate = 1;
+      render();
+    });
+    [cf.events.EventType.PLAYING, cf.events.EventType.PAUSE].forEach((t) =>
+      playerManager.addEventListener(t, render));
+    playerManager.addEventListener(cf.events.EventType.ERROR, (e) => {
+      log('ERROR', e.detailedErrorCode, e.error);
+      loading = false;
     });
 
-    const options = new cast.framework.CastReceiverOptions();
-    // A live stream with no video: don't let the receiver time out and close the app.
+    context.addEventListener(cf.system.EventType.SENDER_DISCONNECTED, () => {
+      if (context.getSenders().length === 0) {
+        log('all senders gone: local controls');
+        phoneControls = false;
+        render();
+      }
+    });
+
+    // ---- latency: catch up when too much audio is buffered; report to the phone ----
+    let catchUpSince = 0, catchUpFrom = 0, catchUpDisabled = false;
+
+    function bufferedAhead() {
+      const b = media.buffered;
+      if (!b || b.length === 0) return null;
+      const ahead = b.end(b.length - 1) - media.currentTime;
+      return isFinite(ahead) && ahead >= 0 ? ahead : null;
+    }
+
+    setInterval(() => {
+      if (!CATCH_UP || catchUpDisabled || media.paused) {
+        if (media.playbackRate !== 1) media.playbackRate = 1;
+        return;
+      }
+      const ahead = bufferedAhead();
+      if (ahead === null) return;
+      if (media.playbackRate === 1 && ahead > CATCH_UP_START) {
+        media.playbackRate = CATCH_UP_RATE;
+        catchUpSince = Date.now();
+        catchUpFrom = ahead;
+        log('catching up: ' + ahead.toFixed(2) + ' s buffered');
+      } else if (media.playbackRate !== 1 && ahead < CATCH_UP_STOP) {
+        media.playbackRate = 1;
+        log('caught up: ' + ahead.toFixed(2) + ' s buffered');
+      } else if (media.playbackRate !== 1 && Date.now() - catchUpSince > CATCH_UP_GIVE_UP_MS) {
+        if (ahead > catchUpFrom - 0.5) {
+          media.playbackRate = 1;
+          catchUpDisabled = true;
+          log('catch-up made no progress; disabled until the next load');
+        } else {
+          catchUpSince = Date.now();
+          catchUpFrom = ahead;
+        }
+      }
+    }, 500);
+
+    playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => { catchUpDisabled = false; });
+
+    setInterval(() => {
+      if (!phoneControls) return;
+      const ahead = bufferedAhead();
+      try {
+        context.sendCustomMessage(NS, undefined, {
+          type: 'stats',
+          bufferSec: ahead === null ? null : Math.round(ahead * 100) / 100,
+          playerState: playerManager.getPlayerState(),
+          rate: media.playbackRate,
+        });
+      } catch (e) { /* no sender */ }
+    }, 5000);
+
+    // ---- start ----
+    const options = new cf.CastReceiverOptions();
+    // A live stream: don't let the receiver time out and close while paused.
     options.disableIdleTimeout = true;
+    options.customNamespaces = { [NS]: cf.system.MessageType.JSON };
+    // Nest Hub etc.: we draw our own touch controls.
+    options.touchScreenOptimizedApp = true;
+    // Resume quickly after a stall (applies where the player honours it).
+    const playback = new cf.PlaybackConfig();
+    playback.autoResumeDuration = 1;
+    options.playbackConfig = playback;
+    options.supportedCommands = cf.messages.Command.PAUSE | cf.messages.Command.STREAM_VOLUME |
+      cf.messages.Command.STREAM_MUTE | cf.messages.Command.QUEUE_NEXT | cf.messages.Command.QUEUE_PREV;
+
+    context.addEventListener(cf.system.EventType.READY, () => {
+      const caps = context.getDeviceCapabilities() || {};
+      const touchKey = cf.system.DeviceCapabilities && cf.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED;
+      const touch = (touchKey && caps[touchKey] === true) || navigator.maxTouchPoints > 0;
+      document.body.classList.toggle('touch', touch);
+      log('ready; touch=' + touch);
+    });
+
     context.start(options);
+    render();
   </script>
 </body>
 </html>

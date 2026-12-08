@@ -23,8 +23,11 @@
         </intent>
     </queries>
 
+    <!-- usesCleartextTraffic: the Cast notification loads album art from Tin Can's own
+         http://<phone-ip>:8080/art.jpg; there is no other plain-HTTP traffic. -->
     <application
         android:name=".TinCanApp"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"

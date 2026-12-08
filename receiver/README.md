@@ -1,20 +1,35 @@
 # Tin Can custom Web Receiver
 
-`index.html` is a minimal Cast Application Framework (CAF) Web Receiver: it starts a
-`CastReceiverContext`, uses the stock `<cast-media-player>` UI to play whatever the sender LOADs
-(TinCan sends `http://<phone-ip>:8080/live.aac`, `audio/aac`, LIVE), and shows the title
-("Tin Can – <app name>"). Until it is hosted and registered, the app uses Google's
-Default Media Receiver (`CC1AD845`).
+`index.html` is Tin Can's Cast Application Framework (CAF) Web Receiver. It plays the live stream
+the phone LOADs (`http://<phone-ip>:8080/live.aac`, `audio/aac`, LIVE) and adds:
 
-## Hosting it on GitHub Pages
+- **Now-playing screen**: large album art, title, artist and album, a "Tin Can" footer and a
+  paused state. Dark, for a TV or Nest Hub. On touch screens (Nest Hub) it also shows
+  previous / play-pause / next buttons.
+- **Custom channel** `urn:x-cast:com.thereish.tincan` (JSON):
+  - phone → receiver `{type:"metadata", title, artist, album, artDataUrl, artUrl}`
+  - phone → receiver `{type:"state", playing}`
+  - receiver → phone `{type:"command", action:"play"|"pause"|"next"|"previous"}`
+  - receiver → phone `{type:"stats", bufferSec, playerState, rate}` (debug, shown in the app's status panel)
+- **Cast media info**: the track is also written into the CAF media information
+  (`setMediaInformation(..., true)`), with `artUrl` as the image, so the Google Home app, the
+  Nest Hub and the phone's Cast notification show it. The receiver's own screen uses
+  `artDataUrl` because this https page can't load the phone's http image.
+- **Two-way controls**: PLAY / PAUSE and next / previous (QUEUE_UPDATE jump, QUEUE_NEXT/PREV)
+  from any sender are intercepted and sent to the phone as `command`s; the phone forwards them to
+  the source app. The phone's `state` message then drives the player.
+- **Instant pause / play**: `state playing:false` pauses at once (no playing out buffered audio);
+  `playing:true` re-LOADs the stream, and the phone's server starts every new connection at the
+  live edge, so playback resumes with the current audio.
+- **Latency**: while more than 1.6 s of audio is buffered it plays at 1.08x until it's under 1 s
+  (constants `CATCH_UP_*` at the top of the script). It gives up if the buffer figures don't move.
 
-1. Create a public GitHub repo (e.g. `tincan-receiver`), or use a `docs/` folder in this one.
-2. Commit `index.html` to the root of that repo (or to `docs/`).
-3. On GitHub, open the repo's **Settings → Pages**. Under *Build and deployment* pick
-   **Deploy from a branch**, branch `main`, folder `/ (root)` (or `/docs`). Save.
-4. After a minute the page is live at `https://<your-user>.github.io/<repo>/`. Open it in a
-   desktop browser to check it loads; a blank page is fine because it only does something on a Cast device.
-   Cast requires **HTTPS**, which GitHub Pages provides.
+Without the Tin Can app on the other end (no channel messages) it behaves like a plain receiver:
+the controls act on the local player. With the Default Media Receiver (`CC1AD845`) instead of this
+one, the app still casts, just without these extras.
+
+**Publishing it:** see "Publishing the custom receiver" in the main [README](../README.md) for
+step-by-step GitHub Pages instructions, then the registration steps below.
 
 ## Registering it with Google Cast
 

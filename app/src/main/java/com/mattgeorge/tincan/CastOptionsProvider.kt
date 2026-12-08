@@ -13,10 +13,17 @@ class CastOptionsProvider : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions {
         // The framework's media notification + remote-playback MediaSession. The MediaSession is
         // what lets the hardware volume keys drive the Cast device's volume.
+        // Play/pause and previous/next reach Tin Can's receiver, which forwards them to the source
+        // app through the phone (ReceiverLink). The compact view keeps play/pause + stop.
         val notification = NotificationOptions.Builder()
             .setActions(
-                listOf(MediaIntentReceiver.ACTION_TOGGLE_PLAYBACK, MediaIntentReceiver.ACTION_STOP_CASTING),
-                intArrayOf(0, 1),
+                listOf(
+                    MediaIntentReceiver.ACTION_SKIP_PREV,
+                    MediaIntentReceiver.ACTION_TOGGLE_PLAYBACK,
+                    MediaIntentReceiver.ACTION_SKIP_NEXT,
+                    MediaIntentReceiver.ACTION_STOP_CASTING,
+                ),
+                intArrayOf(1, 3),
             )
             .setTargetActivityClassName(MainActivity::class.java.name)
             .build()

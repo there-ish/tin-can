@@ -298,7 +298,15 @@ class MainActivity : AppCompatActivity() {
                 "Cast volume: " + (CaptureState.castVolume?.let { "${(it * 100).roundToInt()}%" } ?: "-") +
                     if (CaptureState.castMuted) " (muted)" else "",
             )
-            appendLine("Receiver: ${BuildConfig.CAST_RECEIVER_APP_ID}")
+            appendLine(
+                "Receiver: ${BuildConfig.CAST_RECEIVER_APP_ID}" +
+                    when {
+                        ReceiverLink.isActive -> " (Tin Can channel)"
+                        CastController.isConnected -> " (basic: no Tin Can channel)"
+                        else -> ""
+                    },
+            )
+            ReceiverLink.receiverStats?.let { appendLine("Receiver player: $it") }
             CaptureState.lastError?.let { appendLine("Error:    $it") }
         }
     }

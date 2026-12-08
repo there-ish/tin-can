@@ -2,6 +2,7 @@ package com.mattgeorge.tincan
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.mediarouter.app.MediaRouteButton
@@ -19,6 +20,8 @@ import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
+import com.google.android.gms.common.images.WebImage
+import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
@@ -82,6 +85,7 @@ object CastController {
                 cc.sessionManager.currentCastSession?.let {
                     if (it.isConnected) {
                         watchVolume(it)
+                        ReceiverLink.attach(appContext, it)
                         loadIfReady("existing session")
                     }
                 }
@@ -165,6 +169,7 @@ object CastController {
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             log("session started on ${deviceName(session)} (id=$sessionId)")
             watchVolume(session)
+            ReceiverLink.attach(appContext, session)
             loadIfReady("session started")
         }
         override fun onSessionStartFailed(session: CastSession, error: Int) =
@@ -172,6 +177,7 @@ object CastController {
         override fun onSessionEnding(session: CastSession) = log("session ending")
         override fun onSessionEnded(session: CastSession, error: Int) {
             log("session ended (${statusName(error)})")
+            ReceiverLink.detach()
             detachMediaCallback()
             unwatchVolume()
             CaptureState.castStatus = "not connected"
@@ -180,6 +186,7 @@ object CastController {
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             log("session resumed on ${deviceName(session)} (wasSuspended=$wasSuspended)")
             watchVolume(session)
+            ReceiverLink.attach(appContext, session)
             loadIfReady("session resumed")
         }
         override fun onSessionResumeFailed(session: CastSession, error: Int) =
@@ -210,15 +217,24 @@ object CastController {
         }
         attachMediaCallback(client)
 
-        val title = "Tin Can – ${capture.appLabel}"
+        // The current track, if we can see the source app (the Default Media Receiver shows this
+        // as-is; Tin Can's receiver keeps it up to date through ReceiverLink).
+        val np = SourceSessionWatcher.current
+        val title = np.title?.takeIf { np.hasSession } ?: "Tin Can – ${capture.appLabel}"
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
             putString(MediaMetadata.KEY_TITLE, title)
+            if (np.hasSession) {
+                np.artist?.let { putString(MediaMetadata.KEY_ARTIST, it) }
+                np.album?.let { putString(MediaMetadata.KEY_ALBUM_TITLE, it) }
+                ReceiverLink.artUrl(appContext, np)?.let { addImage(WebImage(Uri.parse(it))) }
+            }
         }
         val mediaInfo = MediaInfo.Builder(url)
             .setContentUrl(url)
             .setContentType("audio/aac")
             .setStreamType(MediaInfo.STREAM_TYPE_LIVE)
             .setMetadata(metadata)
+            .setCustomData(JSONObject().put("appLabel", capture.appLabel))
             .build()
         val request = MediaLoadRequestData.Builder()
             .setMediaInfo(mediaInfo)
@@ -230,6 +246,7 @@ object CastController {
             val status = result.status
             if (status.isSuccess) {
                 log("LOAD OK: ${statusName(status.statusCode)}")
+                ReceiverLink.sync(force = true)
             } else {
                 logError(
                     "LOAD FAILED: ${statusName(status.statusCode)} " +
