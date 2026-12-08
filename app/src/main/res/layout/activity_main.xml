@@ -28,6 +28,14 @@
                 android:id="@+id/castButton"
                 android:layout_width="48dp"
                 android:layout_height="48dp" />
+
+            <ImageButton
+                android:id="@+id/settingsButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/settings"
+                android:src="@android:drawable/ic_menu_preferences" />
         </LinearLayout>
 
         <TextView
@@ -48,14 +56,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:text="@string/start_capture" />
-
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/backgroundVolumeSwitch"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:minHeight="48dp"
-            android:text="@string/background_volume_keys" />
 
         <!-- Shown when ACCESS_LOCAL_NETWORK is denied (Android 17+) -->
         <LinearLayout

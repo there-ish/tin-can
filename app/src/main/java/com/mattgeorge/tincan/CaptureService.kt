@@ -50,6 +50,7 @@ class CaptureService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var volumeKeys: BackgroundVolumeKeys? = null
+    private var phoneMuter: PhoneMuter? = null
     private var notificationLabel = ""
 
     /** Cast connect/disconnect/volume: refresh the notification (debounced; Android rate-limits updates). */
@@ -166,6 +167,7 @@ class CaptureService : Service() {
         notificationLabel = label
         CastController.addVolumeListener(castVolumeListener)
         volumeKeys = BackgroundVolumeKeys(this).also { it.start() }
+        phoneMuter = PhoneMuter(this).also { it.start() }
         updateNotification(label)
         Log.i(TAG, "capturing $label ($pkg, uid=$uid) -> ${NetUtils.streamUrl(this, PORT)}")
     }
@@ -289,6 +291,8 @@ class CaptureService : Service() {
         main.removeCallbacks(notificationRefresh)
         volumeKeys?.release()
         volumeKeys = null
+        phoneMuter?.release()
+        phoneMuter = null
         releaseLocks()
         if (wasRunning) Log.i(TAG, "capture stopped: $reason")
         if (CaptureState.session != null) CaptureState.setSession(null)

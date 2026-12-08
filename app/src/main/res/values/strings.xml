@@ -12,6 +12,11 @@
     <string name="notif_cast_volume">Cast volume %1$d%%</string>
     <string name="volume_down">Volume −</string>
     <string name="volume_up">Volume +</string>
-    <string name="background_volume_keys">Background volume keys (experimental)</string>
+    <string name="background_volume_keys">Background volume keys</string>
+    <string name="background_volume_keys_summary">While casting, the phone\'s volume buttons change the Cast device\'s volume even with Tin Can in the background or the screen locked. The lock screen also shows the current track.</string>
+    <string name="mute_phone">Mute phone while casting</string>
+    <string name="mute_phone_summary">Turns the phone\'s media volume down to 0 while casting, so only the Cast device plays. The previous volume comes back when casting stops.</string>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
     <string name="cast_volume_percent">%1$d%%</string>
 </resources>

@@ -8,12 +8,11 @@ import android.os.SystemClock
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Log
-import androidx.core.content.edit
 import androidx.media.VolumeProviderCompat
 import kotlin.math.roundToInt
 
 /**
- * Experimental "Background volume keys" (off by default, switch in the app). While it's on and a
+ * "Background volume keys" (on by default, switch in Settings). While it's on and a
  * Cast session is connected, runs a REMOTE MediaSessionCompat whose VolumeProviderCompat drives
  * the Cast device, so the system may send the hardware volume keys here even with Tin Can in the
  * background or the screen locked.
@@ -27,7 +26,7 @@ import kotlin.math.roundToInt
  */
 class BackgroundVolumeKeys(private val context: Context) {
 
-    private val prefs = prefs(context)
+    private val prefs = AppSettings.prefs(context)
     private val main = Handler(Looper.getMainLooper())
     private var session: MediaSessionCompat? = null
     private var provider: VolumeProviderCompat? = null
@@ -35,7 +34,7 @@ class BackgroundVolumeKeys(private val context: Context) {
     private var audioWas = false
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == KEY_ENABLED) sync()
+        if (key == AppSettings.KEY_BACKGROUND_VOLUME_KEYS) sync()
     }
     private val volumeListener: () -> Unit = { sync() }
 
@@ -64,7 +63,7 @@ class BackgroundVolumeKeys(private val context: Context) {
     }
 
     private fun sync() {
-        val wanted = isEnabled(context) && CastController.isConnected
+        val wanted = AppSettings.backgroundVolumeKeys(context) && CastController.isConnected
         when {
             wanted && session == null -> activate()
             !wanted && session != null -> deactivate(if (CastController.isConnected) "switched off" else "cast ended")
@@ -127,15 +126,6 @@ class BackgroundVolumeKeys(private val context: Context) {
 
     companion object {
         private const val TAG = "TinCan.Cast"
-        private const val KEY_ENABLED = "background_volume_keys"
         private const val REASSERT_MS = 10_000L
-
-        private fun prefs(context: Context): SharedPreferences =
-            context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-
-        fun isEnabled(context: Context) = prefs(context).getBoolean(KEY_ENABLED, false)
-
-        fun setEnabled(context: Context, enabled: Boolean) =
-            prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 }

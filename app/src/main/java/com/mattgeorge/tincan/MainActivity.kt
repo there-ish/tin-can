@@ -23,7 +23,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
@@ -116,9 +115,8 @@ class MainActivity : AppCompatActivity() {
             if (CaptureState.isRunning) CaptureService.stop(this) else requestCapture()
         }
 
-        findViewById<SwitchCompat>(R.id.backgroundVolumeSwitch).apply {
-            isChecked = BackgroundVolumeKeys.isEnabled(this@MainActivity)
-            setOnCheckedChangeListener { _, on -> BackgroundVolumeKeys.setEnabled(this@MainActivity, on) }
+        findViewById<View>(R.id.settingsButton).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
         }
         volumePopup = CastVolumePopup(this, root)
 
