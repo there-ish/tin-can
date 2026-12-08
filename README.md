@@ -1,4 +1,4 @@
-# Tin Can (stage 1 spike)
+# Tin Can
 
 Tin Can captures the audio of **one** chosen app on an Android phone, encodes it to AAC, serves it
 over HTTP on the local Wi-Fi, and casts that stream to a Google Cast device.
@@ -6,6 +6,12 @@ over HTTP on the local Wi-Fi, and casts that stream to a Google Cast device.
 ```
 chosen app ──► AudioPlaybackCapture (48 kHz stereo PCM) ──► MediaCodec AAC-LC 160 kbps + ADTS
           ──► NanoHTTPD :8080  GET /live.aac (chunked, endless) ──► Chromecast / browser
+                           GET /art.jpg  (current album art)
+
+chosen app's media session ──► SourceSessionWatcher (notification access)
+          ──► Tin Can's lock-screen session, the phone's now-playing card
+          ──► custom receiver channel urn:x-cast:com.thereish.tincan ──► TV / Nest Hub / Google Home
+          ◄── play / pause / next / previous from any of those, forwarded to the app
 ```
 
 Requires Android 10+ (minSdk 29); targets Android 17 (API 37).
@@ -33,9 +39,16 @@ From the project folder, in PowerShell:
 
 The APK ends up at **`app\build\outputs\apk\debug\app-debug.apk`**.
 
-To use your own Cast receiver instead of the Default Media Receiver (`CC1AD845`), either edit
-`castReceiverAppId` in `gradle.properties` or pass it per build:
-`.\gradlew.bat assembleDebug -PcastReceiverAppId=ABCD1234`. See `receiver/README.md`.
+To use Tin Can's own Cast receiver (needed for the stage 4 extras) instead of the Default Media
+Receiver (`CC1AD845`), pass its Application ID per build:
+
+```powershell
+.\gradlew.bat assembleDebug -PcastReceiverAppId=<ID>
+```
+
+or set `castReceiverAppId=<ID>` in `gradle.properties`. The status panel's *Receiver:* line shows
+which ID the build uses. See [Publishing the custom receiver](#publishing-the-custom-receiver-github-pages)
+and `receiver/README.md`.
 
 ## Install on your phone with adb
 
@@ -81,8 +94,8 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
 - [x] Also try `http://<phone-ip>:8080/status` for the JSON debug view.
 - [x] Tap the **Cast** button and pick your Chromecast. The receiver should show
       "Tin Can – <app name>" and play. Check `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
-- [ ] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
-- [ ] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
+- [x] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
+- [x] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
 
 ### Cast volume tests (stage 3b)
 
@@ -92,7 +105,7 @@ There are three ways to change the Cast volume. Test each one in each state belo
 |---|------|---------------------|
 | A | **Volume buttons in the app** (approach 3): pressing the volume buttons shows Tin Can's own popup (device name, slider, NN%) instead of the system volume bar. Each press is 5%. The popup hides after about 2 s, and you can drag its slider too. | Tin Can open |
 | B | **Volume − / Volume +** buttons on the "Tin Can is capturing …" notification (shown only while casting). The notification also shows *Cast volume NN%*. | Background, locked screen (expand the notification) |
-| C | **Background volume keys (experimental)** switch (approach 2): a remote media session that asks Android to send the volume buttons to the Cast device. Off by default. | Background, locked screen (if the phone allows it) |
+| C | **Background volume keys** (approach 2, Settings ⚙ in Tin Can; on by default since stage 4): a remote media session that asks Android to send the volume buttons to the Cast device. | Background, locked screen |
 
 **Setup:** install the new build (`adb install -r app\build\outputs\apk\debug\app-debug.apk`), start
 Jango playing, start capture in Tin Can and cast to a speaker. Keep the logs open:
@@ -136,7 +149,161 @@ phone's volume panel (press a volume button, then tap the panel to expand it) an
 buttons, because while casting they may control the Cast device. Note whether the Cast audio stays
 the same, gets quieter, or stops, and whether Tin Can's *Level* meter drops. Result: ______
 
+### Stage 4 tests: track info, remote controls, instant pause
+
+**Setup.** Publish the new `receiver/index.html` first (next section), then build with your
+receiver ID and install:
+
+```powershell
+.\gradlew.bat assembleDebug -PcastReceiverAppId=<ID>
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+adb logcat -s TinCan.Source TinCan.Cast TinCan.Main TinCan.Server
+```
+
+Useful log lines: `TinCan.Source` shows `source session FOUND`, `now playing: "<title>" …` and
+`album art …`; `TinCan.Cast` shows `Tin Can receiver channel ready`, `-> receiver: state playing=…`,
+`<- receiver: command pause` and `media session: pause -> source app`. On the receiver
+(chrome://inspect, see `receiver/README.md`) look for `[TinCan] state playing=…` and `reload at live edge`.
+
+**1. Notification access and restricted settings**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Fresh install, open Tin Can | "Show what's playing" card with **Allow notification access** | |
+| Tap **Allow notification access** | Opens Tin Can's switch (or the list of apps) | |
+| Switch greyed out / "Restricted setting" dialog | Expected for a sideloaded APK | |
+| Card's **Open App info** → ⋮ → **Allow restricted settings** → back → allow access | Switch now works; back in Tin Can the card is replaced by the now-playing card | |
+| Status panel *Source:* line | `PLAYING "<title>"` while Jango plays | |
+| Settings ⚙: both switches **on** for a fresh install | | |
+
+**2. Track info (metadata) shows on each screen**
+
+Start Jango, start capture, cast to each device. Note title / artist / art: ✔ / wrong / missing.
+
+| Where | Title + artist | Art | Updates on the next track |
+|-------|----------------|-----|---------------------------|
+| Tin Can now-playing card | | | |
+| Phone lock screen (Tin Can's session) | | | |
+| Cast notification on the phone | | | |
+| TV / Chromecast screen (receiver) | | | |
+| Nest Hub screen | | | |
+| Google Home app (device → now playing) | | | |
+
+**3. Controls from each place**
+
+Check ✔ / ✗ for each. "Works" means Jango does it and the Cast device follows.
+
+| From | Pause | Play | Next | Previous |
+|------|-------|------|------|----------|
+| Tin Can now-playing card | | | | |
+| Cast notification (expand it for previous/next) | | | | |
+| Lock-screen media controls (Tin Can's session) | | | | |
+| Google Home app | | | | |
+| Nest Hub touch screen | | | | |
+| Google Assistant voice ("Hey Google, pause") | | | | |
+| Bluetooth headset button (single press / double press = next) | | | | |
+
+**4. Lag (rough seconds, phone stopwatch is fine)**
+
+| Measure | Before (stage 3) | Now |
+|---------|------------------|-----|
+| Pause in Jango → Cast device silent | several s | |
+| Play in Jango → Cast device plays (and it's the *current* audio, not the bit before the pause) | | |
+| Pause on Google Home / Nest Hub → silent | | |
+| Next track in Jango → receiver shows the new title/art | | |
+| Next track in Jango → Google Home shows it | | |
+| General delay while playing (clap or a distinctive beat: phone vs Cast) | | |
+| *Receiver player:* line in the status panel: buffered seconds after a few minutes (and whether it says "catching up") | | |
+
+**5. Phone muting**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Note the phone media volume, start capture, cast | Phone speaker goes silent (media volume 0), Cast plays | |
+| Pause Jango, press volume up once on the lock screen, then play | Phone is muted again when the music resumes | |
+| Stop casting (disconnect) | Phone media volume back to where it was | |
+| Cast again, then raise the phone volume yourself, then disconnect | Your new level is kept | |
+| Cast, then force-stop Tin Can (App info → Force stop), open Tin Can again | Volume restored on the next launch (`restored to N (left muted by a previous run)`) | |
+| Settings ⚙ → turn **Mute phone while casting** off while casting | Volume comes back at once | |
+
+**6. Default Media Receiver fallback**
+
+Build without `-PcastReceiverAppId` (or with `CC1AD845`), cast. Expected: plays as in stage 3;
+the TV shows the track at cast time but doesn't update; status shows
+*Receiver: CC1AD845 (basic: no Tin Can channel)*. Result: ______
+
+## Publishing the custom receiver (GitHub Pages)
+
+The receiver is a single web page, `receiver/index.html` in this repo. Cast devices load it from
+your public **TinCanReceiver** repo on GitHub Pages. Every time `receiver/index.html` changes, copy
+it there. Below, replace `<you>` with your GitHub username.
+
+### The first time: get a copy of the TinCanReceiver repo on this PC
+
+1. Open PowerShell and go to the folder that holds your repos:
+   ```powershell
+   cd C:\repos
+   ```
+2. Download ("clone") the repo. This makes a new folder `C:\repos\TinCanReceiver`:
+   ```powershell
+   git clone https://github.com/<you>/TinCanReceiver.git
+   ```
+   If it asks you to sign in, a browser window opens; sign in to GitHub there.
+
+### Every time: copy, commit, push
+
+1. Go into the receiver repo and fetch anything that changed on GitHub since last time:
+   ```powershell
+   cd C:\repos\TinCanReceiver
+   git pull
+   ```
+2. Copy the new page over the old one:
+   ```powershell
+   Copy-Item C:\repos\TinCan\receiver\index.html C:\repos\TinCanReceiver\index.html
+   ```
+3. Check what changed. `git status` should list `modified: index.html`; `git diff --stat` shows how
+   many lines changed:
+   ```powershell
+   git status
+   git diff --stat
+   ```
+4. "Commit" (save a snapshot with a message), then "push" (upload it to GitHub):
+   ```powershell
+   git add index.html
+   git commit -m "Receiver: stage 4 (now playing, controls, instant pause)"
+   git push
+   ```
+5. GitHub Pages republishes by itself. On GitHub, open the repo → **Actions** tab: a
+   "pages build and deployment" run appears and turns green after a minute or so.
+6. Check the live page: open `https://<you>.github.io/TinCanReceiver/` in a browser, right-click →
+   **View page source**, and search (Ctrl+F) for `com.thereish.tincan`. If you still see the old
+   page, wait a few minutes (GitHub caches it) and press Ctrl+F5.
+7. Make the Cast device load the new version: stop casting, then cast again. If it still runs the
+   old one, unplug the Chromecast / Nest Hub for 10 seconds.
+
+The Application ID doesn't change when you update the page, so there's nothing to do in the Cast
+Developer Console. If Pages isn't switched on yet: repo → **Settings → Pages** → *Deploy from a
+branch*, branch `main`, folder `/ (root)`, **Save**. Registering the receiver and your devices is
+covered in `receiver/README.md`.
+
+**If `git push` is rejected** ("Updates were rejected because the remote contains work…"): someone
+(or you, on the website) changed the repo on GitHub. Run `git pull`, then `git push` again.
+
+**Alternative without the command line:** on GitHub open the repo → click `index.html` → the
+pencil (Edit) button → select all and paste the contents of `C:\repos\TinCan\receiver\index.html` →
+**Commit changes**.
+
 ## Troubleshooting
+
+### No track info, or the controls do nothing
+
+- *Source: no notification access*: allow it from the card on the main screen. For a sideloaded
+  APK, first App info → ⋮ → **Allow restricted settings**.
+- *Source: no media session from …*: the app hasn't started its player yet. Play something in it.
+  Some apps only create a media session once they play. Apps without a media session can still be
+  cast, but without track info or remote controls.
+- *Receiver: … (basic: no Tin Can channel)*: the build uses the Default Media Receiver, or the
+  receiver page on GitHub Pages is still the old one (see the previous section).
 
 ### The Cast button finds no devices
 
@@ -177,8 +344,13 @@ Wi-Fi IPv4 shown as *Phone IP*.
   `android:allowAudioPlaybackCapture="false"` or `setAllowedCapturePolicy(ALLOW_CAPTURE_BY_NONE/SYSTEM)`.
   Many DRM/streaming apps (e.g. Netflix, some Spotify paths) opt out, and then you only get silence.
   Only usages MEDIA, GAME and UNKNOWN are captured.
-- **Audio still plays on the phone.** Playback capture copies the audio; it doesn't mute the phone.
-- **Latency.** Expect a few seconds of delay on the Chromecast (encoder + HTTP + receiver buffering).
+- **Phone muting is a volume change.** Playback capture copies the audio; to keep the phone quiet,
+  Tin Can sets its media volume to 0 while casting (Settings ⚙ → *Mute phone while casting*) and
+  restores it afterwards.
+- **Latency.** With the custom receiver, pause is immediate and play restarts at the live edge.
+  While playing, the receiver's browser media pipeline decides how much it buffers; CAF has no
+  setting for that on a progressive stream, so the receiver plays at 1.08x while more than 1.6 s is
+  buffered to pull it back towards ~1 s. With the Default Media Receiver expect a few seconds.
   A drop-oldest queue (~5 s per client) keeps slow clients from piling up delay without limit.
 - **Screen-capture consent every time.** The MediaProjection token is single-use, so each Start shows
   the system dialog. Android also shows its screen-sharing indicator while capturing.
