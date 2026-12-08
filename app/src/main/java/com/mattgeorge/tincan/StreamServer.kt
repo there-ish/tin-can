@@ -44,7 +44,7 @@ class StreamServer(
                 .withCommonHeaders()
             "/" -> newFixedLengthResponse(
                 Response.Status.OK, "text/plain",
-                "TinCan\n\n/live.aac  live AAC (ADTS) stream\n/status    JSON status\n",
+                "Tin Can\n\n/live.aac  live AAC (ADTS) stream\n/status    JSON status\n",
             )
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found\n")
         }

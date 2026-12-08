@@ -28,6 +28,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.mediarouter.app.MediaRouteButton
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Single screen: pick an app, start/stop capture, Cast button, live status text.
@@ -219,6 +220,10 @@ class MainActivity : AppCompatActivity() {
             )
             appendLine("Discovered devices: ${CastController.discoveredDeviceCount()}")
             appendLine("Cast:     ${CaptureState.castStatus}")
+            appendLine(
+                "Cast volume: " + (CaptureState.castVolume?.let { "${(it * 100).roundToInt()}%" } ?: "-") +
+                    if (CaptureState.castMuted) " (muted)" else "",
+            )
             appendLine("Receiver: ${BuildConfig.CAST_RECEIVER_APP_ID}")
             CaptureState.lastError?.let { appendLine("Error:    $it") }
         }

@@ -29,6 +29,9 @@ object CaptureState {
     @Volatile var server: StreamServer? = null
     @Volatile var lastError: String? = null
     @Volatile var castStatus: String = "not connected"
+    /** Cast receiver volume 0..1, or null with no connected session. */
+    @Volatile var castVolume: Double? = null
+    @Volatile var castMuted: Boolean = false
 
     /** Peak of the most recent PCM block, 0..1. */
     @Volatile var peak: Float = 0f

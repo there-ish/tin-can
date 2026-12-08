@@ -1,6 +1,6 @@
-# TinCan (stage 1 spike)
+# Tin Can (stage 1 spike)
 
-TinCan captures the audio of **one** chosen app on an Android phone, encodes it to AAC, serves it
+Tin Can captures the audio of **one** chosen app on an Android phone, encodes it to AAC, serves it
 over HTTP on the local Wi-Fi, and casts that stream to a Google Cast device.
 
 ```
@@ -9,6 +9,9 @@ chosen app ──► AudioPlaybackCapture (48 kHz stereo PCM) ──► MediaCod
 ```
 
 Requires Android 10+ (minSdk 29); targets Android 17 (API 37).
+
+"Tin Can" is the app's display name. The repo, package (`com.mattgeorge.tincan`) and log tags
+(`TinCan.*`) keep the name TinCan.
 
 ## Prerequisites (already set up on this PC)
 
@@ -59,16 +62,16 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
 ## Test checklist
 
 - [x] Phone and laptop (and Chromecast) are on the **same Wi-Fi**.
-- [x] Open TinCan and allow **microphone** (needed for any audio capture) and **notifications**.
-- [ ] On Android 17+, also allow **local network access** (the "find and connect to devices on your
+- [x] Open Tin Can and allow **microphone** (needed for any audio capture) and **notifications**.
+- [x] On Android 17+, also allow **local network access** (the "find and connect to devices on your
       local network" prompt). The status shows *Local network: granted*, and within a few seconds
       *Discovered devices* is 1 or more. `adb logcat -s TinCan.Cast` shows `route ADDED: "<device>"`.
       If you deny it, a "Local network access is needed to find Cast devices" note with an
       **Open settings** button appears; grant it there and come back, and discovery restarts.
 - [x] Start **Musify** or **Jango** and start playing something.
-- [x] In TinCan, pick that app in the dropdown.
+- [x] In Tin Can, pick that app in the dropdown.
 - [x] Tap **Start capture**, then accept the "start recording/casting" dialog (choose the entire screen if asked).
-      A "TinCan is capturing …" notification with a **Stop** action appears.
+      A "Tin Can is capturing …" notification with a **Stop** action appears.
 - [x] The status shows *State: CAPTURING*, the phone IP and the stream URL.
 - [x] **Level meter:** with music playing, *Level* moves and shows **AUDIO**; pause the app and it shows
       *silent* while *Silence: N filler blocks* starts counting up.
@@ -76,10 +79,28 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
       Network Stream*). You should hear the app, a second or two behind the phone.
       *Clients* goes to 1 and *Served* counts up.
 - [x] Also try `http://<phone-ip>:8080/status` for the JSON debug view.
-- [ ] Tap the **Cast** button and pick your Chromecast. The receiver should show
-      "TinCan – <app name>" and play. Check `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
+- [x] Tap the **Cast** button and pick your Chromecast. The receiver should show
+      "Tin Can – <app name>" and play. Check `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
 - [ ] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
 - [ ] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
+
+### Volume buttons (while casting)
+
+Watch the volume in the logs: `adb logcat -s TinCan.Cast` prints `volume: NN% [receiver]` on every
+change, and the status panel shows *Cast volume: NN%*.
+
+- [ ] **Foreground:** with Tin Can open and casting, press the phone's volume up/down buttons. The
+      Cast device gets louder/quieter, *Cast volume* changes, and the phone's own media volume doesn't.
+- [ ] **Background:** switch to the source app (e.g. Jango) and press the volume buttons. The Cast
+      device's volume changes, not the phone's.
+- [ ] **Locked screen:** lock the phone and press the volume buttons. The Cast device's volume changes.
+- [ ] **Not casting:** disconnect from the Cast device. The volume buttons change the phone's volume as usual.
+- [ ] **Does capture depend on phone volume?** With Jango casting, open the phone's volume panel
+      (press a volume button, then tap the panel to expand it) and drag the phone's **media** slider
+      right down (not the Cast device's slider, if the panel shows one too). Don't use the buttons
+      for this, because while casting they should control the Cast device.
+      Note whether the Cast audio stays the same, gets quieter, or stops, and whether the *Level*
+      meter drops. Result: ______
 
 ## Troubleshooting
 
@@ -89,8 +110,8 @@ Check the status panel first:
 
 - **`Local network: denied`** (Android 17+). Apps that target API 37 can't reach the local network,
   including the mDNS discovery that finds Cast devices, without the `ACCESS_LOCAL_NETWORK` runtime
-  permission. Tap **Open settings** in TinCan (or Settings → Apps → TinCan → Permissions) and allow
-  local network / nearby devices access, then return to TinCan. It rescans by itself.
+  permission. Tap **Open settings** in Tin Can (or Settings → Apps → Tin Can → Permissions) and allow
+  local network / nearby devices access, then return to Tin Can. It rescans by itself.
 - **`Local network: granted` but `Discovered devices: 0`.** Watch discovery in logcat:
   ```powershell
   adb logcat -s TinCan.Cast
@@ -102,18 +123,18 @@ Check the status panel first:
 
 ### Tailscale (or another VPN) is on
 
-With Tailscale active, the phone's traffic can go through the tunnel, so neither TinCan nor any other
+With Tailscale active, the phone's traffic can go through the tunnel, so neither Tin Can nor any other
 cast app can find speakers on the home Wi-Fi. Pick one:
 
 - **Split-tunnel the cast apps:** in the Tailscale app → Settings → **App-based split tunneling**,
-  exclude **TinCan** and the cast apps (e.g. Google Home, YouTube Music) so their traffic stays on
+  exclude **Tin Can** and the cast apps (e.g. Google Home, YouTube Music) so their traffic stays on
   the local network.
 - **Using an exit node:** turn on **Allow LAN access** (in the exit node menu) so local devices stay
   reachable.
 - Or turn off **Use Tailscale subnets** on the phone if an advertised subnet route covers your home LAN.
 
 The Chromecast also has to reach the phone's stream URL (`http://<phone-ip>:8080/live.aac`), which
-must be the phone's **Wi-Fi** address, not its Tailscale `100.x` address. TinCan always uses the
+must be the phone's **Wi-Fi** address, not its Tailscale `100.x` address. Tin Can always uses the
 Wi-Fi IPv4 shown as *Phone IP*.
 
 ## Known limitations
@@ -136,3 +157,19 @@ Wi-Fi IPv4 shown as *Phone IP*.
   endless `audio/aac` HTTP stream well (and whether it allows `http://` media from its `https://` receiver)
   needs testing on real hardware. The custom receiver in `receiver/` is the fallback.
 - One capture at a time, a single fixed port (8080), and no reconnection logic.
+
+## Licence
+
+Copyright (C) 2026 there-ish.
+
+Tin Can is free software, licensed under the **GNU General Public License, version 3** (GPL-3.0).
+See [`LICENSE`](LICENSE). In short: you can use, study, change and share it, but if you distribute
+it, or a modified version, you must do so under the same licence and make the source available.
+
+Because Tin Can uses Google Play services and the Google Cast SDK, which are not free software, the
+licence comes with an **additional permission under section 7 of the GPL**: you may link and
+distribute the code together with those libraries without their source code having to be released.
+See [`ADDITIONAL-PERMISSION.md`](ADDITIONAL-PERMISSION.md) for the exact wording.
+
+The licence covers the code only. The **"Tin Can" name and icon are not covered by the licence**
+(so modified versions you distribute should use a different name and icon).

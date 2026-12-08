@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
+import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
@@ -19,6 +20,7 @@ import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /**
  * App-wide Cast glue. When a Cast session starts (or resumes) while capture is running, or when
@@ -36,6 +38,9 @@ object CastController {
     private var castContext: CastContext? = null
     private var initStarted = false
     private var mediaCallbackClient: RemoteMediaClient? = null
+    /** The session whose receiver volume we watch (status panel + logs). */
+    private var volumeSession: CastSession? = null
+    private var lastLoggedVolume = ""
     private var pendingButton: WeakReference<MediaRouteButton>? = null
 
     private var mediaRouter: MediaRouter? = null
@@ -72,7 +77,12 @@ object CastController {
                 } else {
                     logError("CastContext has no route selector; device discovery unavailable")
                 }
-                cc.sessionManager.currentCastSession?.let { if (it.isConnected) loadIfReady("existing session") }
+                cc.sessionManager.currentCastSession?.let {
+                    if (it.isConnected) {
+                        watchVolume(it)
+                        loadIfReady("existing session")
+                    }
+                }
             }
             .addOnFailureListener { e ->
                 initStarted = false
@@ -152,6 +162,7 @@ object CastController {
         override fun onSessionStarting(session: CastSession) = log("session starting on ${deviceName(session)}")
         override fun onSessionStarted(session: CastSession, sessionId: String) {
             log("session started on ${deviceName(session)} (id=$sessionId)")
+            watchVolume(session)
             loadIfReady("session started")
         }
         override fun onSessionStartFailed(session: CastSession, error: Int) =
@@ -160,11 +171,13 @@ object CastController {
         override fun onSessionEnded(session: CastSession, error: Int) {
             log("session ended (${statusName(error)})")
             detachMediaCallback()
+            unwatchVolume()
             CaptureState.castStatus = "not connected"
         }
         override fun onSessionResuming(session: CastSession, sessionId: String) = log("session resuming")
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
             log("session resumed on ${deviceName(session)} (wasSuspended=$wasSuspended)")
+            watchVolume(session)
             loadIfReady("session resumed")
         }
         override fun onSessionResumeFailed(session: CastSession, error: Int) =
@@ -195,7 +208,7 @@ object CastController {
         }
         attachMediaCallback(client)
 
-        val title = "TinCan – ${capture.appLabel}"
+        val title = "Tin Can – ${capture.appLabel}"
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
             putString(MediaMetadata.KEY_TITLE, title)
         }
@@ -257,6 +270,46 @@ object CastController {
     private fun detachMediaCallback() {
         mediaCallbackClient?.unregisterCallback(mediaCallback)
         mediaCallbackClient = null
+    }
+
+    // ---- receiver volume ----
+
+    private val castListener = object : Cast.Listener() {
+        override fun onVolumeChanged() {
+            volumeSession?.let { readVolume(it, "receiver") }
+        }
+    }
+
+    private fun watchVolume(session: CastSession) {
+        if (volumeSession !== session) {
+            unwatchVolume()
+            session.addCastListener(castListener)
+            volumeSession = session
+        }
+        readVolume(session, "session")
+    }
+
+    private fun unwatchVolume() {
+        volumeSession?.removeCastListener(castListener)
+        volumeSession = null
+        lastLoggedVolume = ""
+        CaptureState.castVolume = null
+        CaptureState.castMuted = false
+    }
+
+    private fun readVolume(session: CastSession, source: String) {
+        val (volume, muted) = try {
+            session.volume to session.isMute
+        } catch (e: IllegalStateException) {
+            return // not connected yet
+        }
+        CaptureState.castVolume = volume
+        CaptureState.castMuted = muted
+        val line = "${(volume * 100).roundToInt()}%" + if (muted) " (muted)" else ""
+        if (line != lastLoggedVolume) {
+            lastLoggedVolume = line
+            Log.i(TAG, "volume: $line [$source]")
+        }
     }
 
     private fun deviceName(s: CastSession): String = s.castDevice?.friendlyName ?: "?"

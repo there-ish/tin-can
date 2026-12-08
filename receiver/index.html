@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>TinCan Receiver</title>
+  <title>Tin Can Receiver</title>
   <!-- Cast Application Framework (CAF) Web Receiver SDK -->
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <style>
     html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: sans-serif; }
     cast-media-player {
-      /* Default player UI shows metadata.title, which TinCan sets to "TinCan – <app name>". */
+      /* Default player UI shows metadata.title, which Tin Can sets to "Tin Can – <app name>". */
       --background-color: #111;
       --progress-color: #f0a030;
       --splash-image: none;
@@ -20,7 +20,7 @@
   </style>
 </head>
 <body>
-  <div id="title">TinCan</div>
+  <div id="title">Tin Can</div>
   <cast-media-player></cast-media-player>
 
   <script>
@@ -34,7 +34,7 @@
       cast.framework.messages.MessageType.LOAD,
       (request) => {
         const media = request.media || {};
-        const title = (media.metadata && media.metadata.title) || 'TinCan';
+        const title = (media.metadata && media.metadata.title) || 'Tin Can';
         log('LOAD', media.contentUrl || media.contentId, media.contentType, media.streamType, title);
         titleEl.textContent = title;
         return request;
