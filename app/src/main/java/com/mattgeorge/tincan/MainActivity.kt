@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -22,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.ViewCompat
@@ -40,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toggle: Button
     private lateinit var status: TextView
     private lateinit var localNetworkPanel: View
+    private lateinit var volumePopup: CastVolumePopup
     private var apps: List<LaunchableApp> = emptyList()
 
     /** The user said no to ACCESS_LOCAL_NETWORK (or the system auto-denied it). */
@@ -113,6 +116,12 @@ class MainActivity : AppCompatActivity() {
             if (CaptureState.isRunning) CaptureService.stop(this) else requestCapture()
         }
 
+        findViewById<SwitchCompat>(R.id.backgroundVolumeSwitch).apply {
+            isChecked = BackgroundVolumeKeys.isEnabled(this@MainActivity)
+            setOnCheckedChangeListener { _, on -> BackgroundVolumeKeys.setEnabled(this@MainActivity, on) }
+        }
+        volumePopup = CastVolumePopup(this, root)
+
         CastController.init(this, findViewById<MediaRouteButton>(R.id.castButton))
         requestRuntimePermissions()
     }
@@ -123,7 +132,28 @@ class MainActivity : AppCompatActivity() {
         handler.post(ticker)
     }
 
+    /**
+     * While casting, the volume keys step the Cast device's volume by 5% and show our popup
+     * instead of the system volume bar. Otherwise they behave normally.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val step = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP -> 1
+            KeyEvent.KEYCODE_VOLUME_DOWN -> -1
+            else -> 0
+        }
+        if (step != 0 && CastController.isConnected) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                CastController.adjustVolume(step, "volume key (in app)")
+                volumePopup.show()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onStop() {
+        volumePopup.dismiss()
         handler.removeCallbacks(ticker)
         CastController.stopDiscovery()
         super.onStop()

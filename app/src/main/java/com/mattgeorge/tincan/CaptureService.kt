@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * Foreground service (type mediaProjection) that owns the whole pipeline:
@@ -48,6 +49,15 @@ class CaptureService : Service() {
     @Volatile private var running = false
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var volumeKeys: BackgroundVolumeKeys? = null
+    private var notificationLabel = ""
+
+    /** Cast connect/disconnect/volume: refresh the notification (debounced; Android rate-limits updates). */
+    private val castVolumeListener: () -> Unit = {
+        main.removeCallbacks(notificationRefresh)
+        main.postDelayed(notificationRefresh, 300)
+    }
+    private val notificationRefresh = Runnable { if (running) updateNotification(notificationLabel) }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -62,6 +72,10 @@ class CaptureService : Service() {
         when (intent?.action) {
             ACTION_START -> handleStart(intent)
             ACTION_STOP -> stopCapture("stop requested")
+            ACTION_VOLUME_UP, ACTION_VOLUME_DOWN -> {
+                CastController.adjustVolume(if (intent.action == ACTION_VOLUME_UP) 1 else -1, "notification")
+                if (!running) stopSelf()
+            }
             else -> stopSelf()
         }
         return START_NOT_STICKY
@@ -149,6 +163,9 @@ class CaptureService : Service() {
         captureThread = Thread({ captureLoop(record, encoder) }, "TinCan-capture").also { it.start() }
 
         CaptureState.setSession(CaptureState.Session(label, pkg, uid, PORT))
+        notificationLabel = label
+        CastController.addVolumeListener(castVolumeListener)
+        volumeKeys = BackgroundVolumeKeys(this).also { it.start() }
         updateNotification(label)
         Log.i(TAG, "capturing $label ($pkg, uid=$uid) -> ${NetUtils.streamUrl(this, PORT)}")
     }
@@ -268,6 +285,10 @@ class CaptureService : Service() {
             it.stop()
         }
         projection = null
+        CastController.removeVolumeListener(castVolumeListener)
+        main.removeCallbacks(notificationRefresh)
+        volumeKeys?.release()
+        volumeKeys = null
         releaseLocks()
         if (wasRunning) Log.i(TAG, "capture stopped: $reason")
         if (CaptureState.session != null) CaptureState.setSession(null)
@@ -340,7 +361,7 @@ class CaptureService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val url = NetUtils.streamUrl(this, PORT) ?: "no Wi-Fi"
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(getString(R.string.notif_title, label))
             .setContentText(getString(R.string.notif_text, url))
@@ -348,9 +369,22 @@ class CaptureService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+        if (CastController.isConnected) {
+            CaptureState.castVolume?.let {
+                builder.setSubText(getString(R.string.notif_cast_volume, (it * 100).roundToInt()))
+            }
+            builder.addAction(0, getString(R.string.volume_down), serviceIntent(ACTION_VOLUME_DOWN, 2))
+            builder.addAction(0, getString(R.string.volume_up), serviceIntent(ACTION_VOLUME_UP, 3))
+        }
+        return builder
             .addAction(android.R.drawable.ic_media_pause, getString(R.string.stop), stopIntent)
             .build()
     }
+
+    private fun serviceIntent(action: String, requestCode: Int): PendingIntent = PendingIntent.getService(
+        this, requestCode, Intent(this, CaptureService::class.java).setAction(action),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     private fun updateNotification(label: String) {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(label))
@@ -378,6 +412,8 @@ class CaptureService : Service() {
         private const val TAG = "TinCan.Capture"
         const val ACTION_START = "com.mattgeorge.tincan.action.START"
         const val ACTION_STOP = "com.mattgeorge.tincan.action.STOP"
+        private const val ACTION_VOLUME_UP = "com.mattgeorge.tincan.action.VOLUME_UP"
+        private const val ACTION_VOLUME_DOWN = "com.mattgeorge.tincan.action.VOLUME_DOWN"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_RESULT_DATA = "resultData"
         private const val EXTRA_UID = "uid"

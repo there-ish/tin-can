@@ -84,23 +84,57 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
 - [ ] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
 - [ ] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
 
-### Volume buttons (while casting)
+### Cast volume tests (stage 3b)
 
-Watch the volume in the logs: `adb logcat -s TinCan.Cast` prints `volume: NN% [receiver]` on every
-change, and the status panel shows *Cast volume: NN%*.
+There are three ways to change the Cast volume. Test each one in each state below.
 
-- [ ] **Foreground:** with Tin Can open and casting, press the phone's volume up/down buttons. The
-      Cast device gets louder/quieter, *Cast volume* changes, and the phone's own media volume doesn't.
-- [ ] **Background:** switch to the source app (e.g. Jango) and press the volume buttons. The Cast
-      device's volume changes, not the phone's.
-- [ ] **Locked screen:** lock the phone and press the volume buttons. The Cast device's volume changes.
-- [ ] **Not casting:** disconnect from the Cast device. The volume buttons change the phone's volume as usual.
-- [ ] **Does capture depend on phone volume?** With Jango casting, open the phone's volume panel
-      (press a volume button, then tap the panel to expand it) and drag the phone's **media** slider
-      right down (not the Cast device's slider, if the panel shows one too). Don't use the buttons
-      for this, because while casting they should control the Cast device.
-      Note whether the Cast audio stays the same, gets quieter, or stops, and whether the *Level*
-      meter drops. Result: ______
+| # | What | Expected to work in |
+|---|------|---------------------|
+| A | **Volume buttons in the app** (approach 3): pressing the volume buttons shows Tin Can's own popup (device name, slider, NN%) instead of the system volume bar. Each press is 5%. The popup hides after about 2 s, and you can drag its slider too. | Tin Can open |
+| B | **Volume − / Volume +** buttons on the "Tin Can is capturing …" notification (shown only while casting). The notification also shows *Cast volume NN%*. | Background, locked screen (expand the notification) |
+| C | **Background volume keys (experimental)** switch (approach 2): a remote media session that asks Android to send the volume buttons to the Cast device. Off by default. | Background, locked screen (if the phone allows it) |
+
+**Setup:** install the new build (`adb install -r app\build\outputs\apk\debug\app-debug.apk`), start
+Jango playing, start capture in Tin Can and cast to a speaker. Keep the logs open:
+
+```powershell
+adb logcat -s TinCan.Cast
+```
+
+Each change logs `set volume -> NN% [<source>]`. The source is `volume key (in app)`, `popup slider`,
+`notification` or `media session`. The receiver's confirmation logs `volume: NN% [receiver]`. With
+switch C on, you'll also see `background volume keys: remote session ACTIVE` and `re-asserted (…)` lines.
+
+**Volume buttons (A and C).** In each state, press up 3 times, then down 3 times. Write what happened:
+*Cast* (the speaker changed and the phone's volume didn't), *phone* (the phone's media volume
+changed), *both*, or *nothing*. Also note which volume bar or popup appeared.
+
+| State | Switch C **off** | Switch C **on** |
+|-------|------------------|-----------------|
+| Tin Can open (expect the Tin Can popup) | | |
+| Tin Can in the background (Jango open) | | |
+| Screen locked | | |
+| Screen locked, after skipping to the next track in Jango | | |
+| Not casting (disconnected; expect the phone volume as usual) | | |
+
+**Notification buttons (B).** Tap Volume − / Volume + on the notification:
+
+| State | Result |
+|-------|--------|
+| Tin Can open (pull the shade down) | |
+| Tin Can in the background | |
+| Screen locked (lock-screen notification) | |
+
+**Things to check with switch C on:**
+- [ ] Turning C off while casting gives the buttons straight back to their earlier behaviour. The log shows `remote session released (switched off)`.
+- [ ] Pausing Jango and resuming it: the buttons still control the Cast device a couple of seconds after the music resumes.
+- [ ] Headset or Bluetooth play/pause still controls Jango. C's media session may grab these buttons, and it doesn't act on them.
+
+**Does capture depend on phone volume?** Do this with switch C **off**. With Jango casting, open the
+phone's volume panel (press a volume button, then tap the panel to expand it) and drag the phone's
+**media** slider right down (not the Cast device's slider, if the panel shows one too). Don't use the
+buttons, because while casting they may control the Cast device. Note whether the Cast audio stays
+the same, gets quieter, or stops, and whether Tin Can's *Level* meter drops. Result: ______
 
 ## Troubleshooting
 

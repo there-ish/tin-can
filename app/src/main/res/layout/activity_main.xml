@@ -49,6 +49,14 @@
             android:layout_marginTop="8dp"
             android:text="@string/start_capture" />
 
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/backgroundVolumeSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="48dp"
+            android:text="@string/background_volume_keys" />
+
         <!-- Shown when ACCESS_LOCAL_NETWORK is denied (Android 17+) -->
         <LinearLayout
             android:id="@+id/localNetworkPanel"

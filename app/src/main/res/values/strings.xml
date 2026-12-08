@@ -9,4 +9,9 @@
     <string name="notif_channel">Audio capture</string>
     <string name="notif_title">Tin Can is capturing %1$s</string>
     <string name="notif_text">Streaming on %1$s</string>
+    <string name="notif_cast_volume">Cast volume %1$d%%</string>
+    <string name="volume_down">Volume −</string>
+    <string name="volume_up">Volume +</string>
+    <string name="background_volume_keys">Background volume keys (experimental)</string>
+    <string name="cast_volume_percent">%1$d%%</string>
 </resources>

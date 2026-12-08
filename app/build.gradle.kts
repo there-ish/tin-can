@@ -42,6 +42,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
     implementation("androidx.mediarouter:mediarouter:1.9.0")
     implementation("androidx.appcompat:appcompat:1.8.0")
+    implementation("androidx.media:media:1.6.0") // MediaSessionCompat, VolumeProviderCompat
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     testImplementation("junit:junit:4.13.2")

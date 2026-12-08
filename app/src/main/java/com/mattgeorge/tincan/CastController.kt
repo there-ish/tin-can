@@ -2,6 +2,7 @@ package com.mattgeorge.tincan
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
@@ -19,6 +20,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import java.lang.ref.WeakReference
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -295,6 +297,7 @@ object CastController {
         lastLoggedVolume = ""
         CaptureState.castVolume = null
         CaptureState.castMuted = false
+        notifyVolumeListeners()
     }
 
     private fun readVolume(session: CastSession, source: String) {
@@ -310,7 +313,56 @@ object CastController {
             lastLoggedVolume = line
             Log.i(TAG, "volume: $line [$source]")
         }
+        notifyVolumeListeners()
     }
+
+    /** True while a Cast session is connected. Main thread. */
+    val isConnected: Boolean
+        get() = volumeSession?.isConnected == true
+
+    /** Friendly name of the connected Cast device, or null. Main thread. */
+    val connectedDeviceName: String?
+        get() = volumeSession?.takeIf { it.isConnected }?.let(::deviceName)
+
+    /** Called on the main thread when a session connects/ends or the receiver volume changes. */
+    fun addVolumeListener(l: () -> Unit) { volumeListeners.add(l) }
+    fun removeVolumeListener(l: () -> Unit) { volumeListeners.remove(l) }
+
+    private val volumeListeners = CopyOnWriteArraySet<() -> Unit>()
+    private fun notifyVolumeListeners() = volumeListeners.forEach { it() }
+
+    /** Last volume we asked for; quick key presses step from this, not from a stale receiver echo. */
+    private var targetVolume = 0.0
+    private var targetAtMs = 0L
+
+    /** Step the receiver volume by [steps] × 5%, snapped to the 5% grid. Main thread. */
+    fun adjustVolume(steps: Int, source: String) {
+        val base = if (SystemClock.elapsedRealtime() - targetAtMs < 1_000) targetVolume
+        else CaptureState.castVolume ?: return
+        setVolume((base * VOLUME_STEPS).roundToInt().plus(steps) / VOLUME_STEPS.toDouble(), source)
+    }
+
+    /** Set the receiver volume (0..1). Main thread. */
+    fun setVolume(volume: Double, source: String) {
+        val session = volumeSession?.takeIf { it.isConnected } ?: return
+        val v = volume.coerceIn(0.0, 1.0)
+        targetVolume = v
+        targetAtMs = SystemClock.elapsedRealtime()
+        Log.i(TAG, "set volume -> ${(v * 100).roundToInt()}% [$source]")
+        try {
+            session.volume = v
+        } catch (e: Exception) {
+            logError("setVolume failed: ${e.message}", e)
+            readVolume(session, "after failed set")
+            return
+        }
+        // Show the new value straight away; the receiver's onVolumeChanged confirms it.
+        CaptureState.castVolume = v
+        notifyVolumeListeners()
+    }
+
+    /** 20 steps of 5%. */
+    const val VOLUME_STEPS = 20
 
     private fun deviceName(s: CastSession): String = s.castDevice?.friendlyName ?: "?"
 
