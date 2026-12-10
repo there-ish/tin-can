@@ -111,7 +111,10 @@ class BackgroundVolumeKeys(private val context: Context) {
         val p = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, CastController.VOLUME_STEPS, currentSteps()) {
             override fun onAdjustVolume(direction: Int) {
                 // ADJUST_RAISE = 1, ADJUST_LOWER = -1; ignore mute/toggle codes.
-                if (direction == 1 || direction == -1) CastController.adjustVolume(direction, "media session")
+                if (direction == 1 || direction == -1) {
+                    CastController.adjustVolume(direction, "media session")
+                    VolumeToast.onKeyVolumeChange(context) // key press only: not onSetVolumeTo
+                }
             }
 
             override fun onSetVolumeTo(volume: Int) {
@@ -182,6 +185,7 @@ class BackgroundVolumeKeys(private val context: Context) {
         session = null
         provider = null
         sessionActive = false
+        VolumeToast.cancel()
         Log.i(TAG, "background volume keys: remote session released ($reason)")
     }
 

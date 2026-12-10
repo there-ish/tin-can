@@ -232,9 +232,13 @@ remote volume session active=…`.
 | Step | Expected | Result |
 |------|----------|--------|
 | Lock screen / notification shade while casting | One player only (the source app's); Tin Can's notification is a plain one with Volume −/+ and Stop | |
-| Volume keys with Tin Can in the background | Cast volume changes (`set volume -> NN% [media session]`), phone stays at 0 | |
-| Volume keys on the lock screen (screen on) | Same | |
-| Volume keys with the screen off | Same | |
+| Volume keys with Tin Can in the background | Cast volume changes (`set volume -> NN% [media session]`), phone stays at 0. No system volume bar; a Toast shows *<device> · NN%* instead (`volume toast:` in the log) | |
+| Hold or tap a volume key quickly in the background | Toasts don't queue: at most one every ~0.7 s, showing the latest value | |
+| Many presses within 20 s in the background | Android limits background Toasts (about 3 per 20 s): later ones may be dropped (`Not showing more` in `adb logcat`). The volume still changes | |
+| Volume keys with Tin Can open | The in-app popup, no Toast | |
+| Volume from Google Home, a Nest Hub or the notification's Volume −/+ | Cast volume changes, no Toast | |
+| Volume keys on the lock screen (screen on) | Cast volume changes, phone stays at 0; a Toast shows | |
+| Volume keys with the screen off | Cast volume changes, phone stays at 0 | |
 
 If the keys change the phone instead (`adjustSuggestedStreamVolume` in `adb shell dumpsys audio`),
 Android wants a media-style notification for the remote session: see the stage 5 prompt.
