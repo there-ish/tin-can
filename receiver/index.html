@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tin Can Receiver</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23f0a030'/%3E%3C/svg%3E">
   <!-- Cast Application Framework (CAF) Web Receiver SDK -->
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <style>
@@ -147,6 +148,10 @@
     const media = document.getElementById('media');
     const $ = (id) => document.getElementById(id);
     const log = (...args) => console.log('[TinCan]', ...args);
+    /** Run one start-up registration; a failure is logged and doesn't stop the rest (or context.start()). */
+    function register(name, fn) {
+      try { fn(); } catch (e) { console.error('[TinCan] registration failed: ' + name, e); }
+    }
 
     playerManager.setMediaElement(media);
 
@@ -212,7 +217,7 @@
     }
 
     // ---- phone -> receiver ----
-    context.addCustomMessageListener(NS, (event) => {
+    register('custom message listener', () => context.addCustomMessageListener(NS, (event) => {
       let msg = event.data;
       if (typeof msg === 'string') {
         try { msg = JSON.parse(msg); } catch (e) { log('bad message', msg); return; }
@@ -233,7 +238,7 @@
         phoneControls = true;
         onSourceState(msg.playing === true);
       }
-    });
+    }));
 
     /** The source app paused or resumed on the phone. */
     function onSourceState(playing) {
@@ -291,16 +296,15 @@
       };
     }
 
-    playerManager.setMessageInterceptor(MT.PAUSE, forwardToPhone('pause'));
-    playerManager.setMessageInterceptor(MT.PLAY, forwardToPhone('play'));
-    playerManager.setMessageInterceptor(MT.QUEUE_UPDATE, (request) => {
+    register('PAUSE interceptor', () => playerManager.setMessageInterceptor(MT.PAUSE, forwardToPhone('pause')));
+    register('PLAY interceptor', () => playerManager.setMessageInterceptor(MT.PLAY, forwardToPhone('play')));
+    // Next/previous from Cast senders arrive as QUEUE_UPDATE with jump (> 0 next, < 0 previous).
+    // QUEUE_NEXT/QUEUE_PREV are only Command flags (supported commands), not message types.
+    register('QUEUE_UPDATE interceptor', () => playerManager.setMessageInterceptor(MT.QUEUE_UPDATE, (request) => {
       if (!phoneControls || !request.jump) return request;
       sendCommand(request.jump > 0 ? 'next' : 'previous');
       return null;
-    });
-    // Some SDK versions have dedicated next/previous messages.
-    if (MT.QUEUE_NEXT) playerManager.setMessageInterceptor(MT.QUEUE_NEXT, forwardToPhone('next'));
-    if (MT.QUEUE_PREV) playerManager.setMessageInterceptor(MT.QUEUE_PREV, forwardToPhone('previous'));
+    }));
 
     // Touch buttons (smart displays).
     document.querySelectorAll('#controls button').forEach((b) => {
@@ -321,7 +325,7 @@
     });
 
     // ---- LOAD (from the phone, or our own reloadLive) ----
-    playerManager.setMessageInterceptor(MT.LOAD, (request) => {
+    register('LOAD interceptor', () => playerManager.setMessageInterceptor(MT.LOAD, (request) => {
       const m = request.media || {};
       lastMedia = m;
       loading = true;
@@ -339,9 +343,9 @@
       log('LOAD', m.contentUrl || m.contentId, m.contentType, m.streamType, (m.metadata && m.metadata.title) || '');
       render();
       return request;
-    });
+    }));
 
-    playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => {
+    register('PLAYER_LOAD_COMPLETE listener', () => playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => {
       log('load complete');
       loading = false;
       setSupportedCommands();
@@ -349,21 +353,21 @@
       if (phoneControls && !sourcePlaying) playerManager.pause();
       media.playbackRate = 1;
       render();
-    });
-    [cf.events.EventType.PLAYING, cf.events.EventType.PAUSE].forEach((t) =>
-      playerManager.addEventListener(t, render));
-    playerManager.addEventListener(cf.events.EventType.ERROR, (e) => {
+    }));
+    register('PLAYING/PAUSE listeners', () => [cf.events.EventType.PLAYING, cf.events.EventType.PAUSE].forEach((t) =>
+      playerManager.addEventListener(t, render)));
+    register('ERROR listener', () => playerManager.addEventListener(cf.events.EventType.ERROR, (e) => {
       log('ERROR', e.detailedErrorCode, e.error);
       loading = false;
-    });
+    }));
 
-    context.addEventListener(cf.system.EventType.SENDER_DISCONNECTED, () => {
+    register('SENDER_DISCONNECTED listener', () => context.addEventListener(cf.system.EventType.SENDER_DISCONNECTED, () => {
       if (context.getSenders().length === 0) {
         log('all senders gone: local controls');
         phoneControls = false;
         render();
       }
-    });
+    }));
 
     // ---- latency: catch up when too much audio is buffered; report to the phone ----
     let catchUpSince = 0, catchUpFrom = 0, catchUpDisabled = false;
@@ -402,7 +406,8 @@
       }
     }, 500);
 
-    playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => { catchUpDisabled = false; });
+    register('catch-up reset listener', () =>
+      playerManager.addEventListener(cf.events.EventType.PLAYER_LOAD_COMPLETE, () => { catchUpDisabled = false; }));
 
     setInterval(() => {
       if (!phoneControls) return;
@@ -431,13 +436,13 @@
     options.supportedCommands = cf.messages.Command.PAUSE | cf.messages.Command.STREAM_VOLUME |
       cf.messages.Command.STREAM_MUTE | cf.messages.Command.QUEUE_NEXT | cf.messages.Command.QUEUE_PREV;
 
-    context.addEventListener(cf.system.EventType.READY, () => {
+    register('READY listener', () => context.addEventListener(cf.system.EventType.READY, () => {
       const caps = context.getDeviceCapabilities() || {};
       const touchKey = cf.system.DeviceCapabilities && cf.system.DeviceCapabilities.TOUCH_INPUT_SUPPORTED;
       const touch = (touchKey && caps[touchKey] === true) || navigator.maxTouchPoints > 0;
       document.body.classList.toggle('touch', touch);
       log('ready; touch=' + touch);
-    });
+    }));
 
     context.start(options);
     render();
