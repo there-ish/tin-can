@@ -8,6 +8,8 @@
     <string name="open_settings">Open settings</string>
     <string name="notif_channel">Audio capture</string>
     <string name="notif_title">Tin Can is capturing %1$s</string>
+    <string name="notif_title_casting">Casting to %1$s</string>
+    <string name="notif_text_app">Playing from %1$s</string>
     <string name="notif_text">Streaming on %1$s</string>
     <string name="notif_cast_volume">Cast volume %1$d%%</string>
     <string name="volume_down">Volume −</string>
@@ -15,9 +17,11 @@
     <string name="background_volume_keys">Background volume keys</string>
     <string name="background_volume_keys_summary">While casting, the phone\'s volume buttons change the Cast device\'s volume even with Tin Can in the background or the screen locked. The lock screen also shows the current track.</string>
     <string name="mute_phone">Mute phone while casting</string>
-    <string name="mute_phone_summary">Turns the phone\'s media volume down to 0 while casting, so only the Cast device plays. The previous volume comes back when casting stops.</string>
+    <string name="mute_phone_summary">Keeps the phone\'s media volume at 0 while casting, so only the Cast device plays. The previous volume comes back when casting stops.</string>
     <string name="notif_access_title">Show what\'s playing</string>
     <string name="notif_access_why">To show the track and album art on your TV, Nest Hub and lock screen, and to pause, play and skip from there, Tin Can needs <b>notification access</b>. Android only lets apps with this access see other apps\' media players. Tin Can doesn\'t read or keep your notifications.</string>
+    <string name="notif_access_warning">Android will warn that Tin Can can read all notifications, including messages. Tin Can only uses this to see what\'s playing in the app you choose. It doesn\'t read, store or send anything else.</string>
+    <string name="notif_access_continue">Continue</string>
     <string name="notif_access_open">Allow notification access</string>
     <string name="notif_access_restricted">Switch greyed out, or a \"Restricted setting\" message? Android blocks this for apps installed outside the Play Store. Open App info, tap ⋮ (top right) → <b>Allow restricted settings</b>, confirm, then come back and tap the button above again.</string>
     <string name="open_app_info">Open App info</string>

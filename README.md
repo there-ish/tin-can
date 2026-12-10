@@ -104,7 +104,7 @@ There are three ways to change the Cast volume. Test each one in each state belo
 | # | What | Expected to work in |
 |---|------|---------------------|
 | A | **Volume buttons in the app** (approach 3): pressing the volume buttons shows Tin Can's own popup (device name, slider, NN%) instead of the system volume bar. Each press is 5%. The popup hides after about 2 s, and you can drag its slider too. | Tin Can open |
-| B | **Volume − / Volume +** buttons on the "Tin Can is capturing …" notification (shown only while casting). The notification also shows *Cast volume NN%*. | Background, locked screen (expand the notification) |
+| B | **Volume − / Volume +** buttons on Tin Can's "Casting to <device>" notification (shown only while casting). The notification also shows the current track and *Cast volume NN%*. Since stage 5 it's a plain notification, not a media player, and the Cast SDK's own media notification is off, so the lock screen shows only the source app's player. | Background, locked screen (expand the notification) |
 | C | **Background volume keys** (approach 2, Settings ⚙ in Tin Can; on by default since stage 4): a remote media session that asks Android to send the volume buttons to the Cast device. | Background, locked screen |
 
 **Setup:** install the new build (`adb install -r app\build\outputs\apk\debug\app-debug.apk`), start
@@ -170,7 +170,7 @@ Useful log lines: `TinCan.Source` shows `source session FOUND`, `now playing: "<
 | Step | Expected | Result |
 |------|----------|--------|
 | Fresh install, open Tin Can | "Show what's playing" card with **Allow notification access** | |
-| Tap **Allow notification access** | Opens Tin Can's switch (or the list of apps) | |
+| Tap **Allow notification access** | A note first explains Android's "can read all notifications" warning; **Continue** opens Tin Can's switch (or the list of apps) | |
 | Switch greyed out / "Restricted setting" dialog | Expected for a sideloaded APK | |
 | Card's **Open App info** → ⋮ → **Allow restricted settings** → back → allow access | Switch now works; back in Tin Can the card is replaced by the now-playing card | |
 | Status panel *Source:* line | `PLAYING "<title>"` while Jango plays | |
@@ -183,8 +183,8 @@ Start Jango, start capture, cast to each device. Note title / artist / art: ✔ 
 | Where | Title + artist | Art | Updates on the next track |
 |-------|----------------|-----|---------------------------|
 | Tin Can now-playing card | | | |
-| Phone lock screen (Tin Can's session) | | | |
-| Cast notification on the phone | | | |
+| Phone lock screen (only the source app's player; no Tin Can or Cast player) | | | |
+| Tin Can's "Casting to …" notification (track as text, no art) | | n/a | |
 | TV / Chromecast screen (receiver) | | | |
 | Nest Hub screen | | | |
 | Google Home app (device → now playing) | | | |
@@ -196,8 +196,7 @@ Check ✔ / ✗ for each. "Works" means Jango does it and the Cast device follow
 | From | Pause | Play | Next | Previous |
 |------|-------|------|------|----------|
 | Tin Can now-playing card | | | | |
-| Cast notification (expand it for previous/next) | | | | |
-| Lock-screen media controls (Tin Can's session) | | | | |
+| Lock-screen media controls (the source app's player) | | | | |
 | Google Home app | | | | |
 | Nest Hub touch screen | | | | |
 | Google Assistant voice ("Hey Google, pause") | | | | |
@@ -217,14 +216,28 @@ Check ✔ / ✗ for each. "Works" means Jango does it and the Cast device follow
 
 **5. Phone muting**
 
+Logs (`adb logcat -s TinCan.Main`): `phone media volume muted: before N/25, after 0/25, saved N;
+remote volume session active=…`.
+
 | Step | Expected | Result |
 |------|----------|--------|
 | Note the phone media volume, start capture, cast | Phone speaker goes silent (media volume 0), Cast plays | |
-| Pause Jango, press volume up once on the lock screen, then play | Phone is muted again when the music resumes | |
+| While casting, raise the phone media volume (volume panel slider, or a key press that reaches the phone) | Snaps straight back to 0; log `re-muted (phone volume raised to N …)` | |
 | Stop casting (disconnect) | Phone media volume back to where it was | |
-| Cast again, then raise the phone volume yourself, then disconnect | Your new level is kept | |
 | Cast, then force-stop Tin Can (App info → Force stop), open Tin Can again | Volume restored on the next launch (`restored to N (left muted by a previous run)`) | |
 | Settings ⚙ → turn **Mute phone while casting** off while casting | Volume comes back at once | |
+
+**5b. Volume keys with the plain notification (stage 5)**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Lock screen / notification shade while casting | One player only (the source app's); Tin Can's notification is a plain one with Volume −/+ and Stop | |
+| Volume keys with Tin Can in the background | Cast volume changes (`set volume -> NN% [media session]`), phone stays at 0 | |
+| Volume keys on the lock screen (screen on) | Same | |
+| Volume keys with the screen off | Same | |
+
+If the keys change the phone instead (`adjustSuggestedStreamVolume` in `adb shell dumpsys audio`),
+Android wants a media-style notification for the remote session: see the stage 5 prompt.
 
 **6. Default Media Receiver fallback**
 

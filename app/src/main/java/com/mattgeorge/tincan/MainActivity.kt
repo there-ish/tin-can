@@ -25,6 +25,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -119,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.npPrevious).setOnClickListener { SourceSessionWatcher.previous() }
         npPlayPause.setOnClickListener { SourceSessionWatcher.togglePlayPause() }
         findViewById<View>(R.id.npNext).setOnClickListener { SourceSessionWatcher.next() }
-        findViewById<Button>(R.id.notificationAccessButton).setOnClickListener { openNotificationAccess() }
+        findViewById<Button>(R.id.notificationAccessButton).setOnClickListener { explainNotificationAccess() }
         findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppSettings() }
         localNetworkWasGranted = localNetworkGranted()
 
@@ -214,6 +215,16 @@ class MainActivity : AppCompatActivity() {
         startActivity(
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
         )
+    }
+
+    /** Android's warning sounds alarming; say what Tin Can actually does before it appears. */
+    private fun explainNotificationAccess() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.notif_access_title)
+            .setMessage(R.string.notif_access_warning)
+            .setPositiveButton(R.string.notif_access_continue) { _, _ -> openNotificationAccess() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     /** Straight to Tin Can's switch where the system supports it, else the list of apps. */

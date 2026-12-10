@@ -124,6 +124,7 @@ class BackgroundVolumeKeys(private val context: Context) {
             isActive = true
         }
         provider = p
+        sessionActive = true
         shownMetadata = null
         shownPlaying = null
         audioWas = CaptureState.audioDetected
@@ -180,6 +181,7 @@ class BackgroundVolumeKeys(private val context: Context) {
         s.release()
         session = null
         provider = null
+        sessionActive = false
         Log.i(TAG, "background volume keys: remote session released ($reason)")
     }
 
@@ -213,6 +215,9 @@ class BackgroundVolumeKeys(private val context: Context) {
 
     companion object {
         private const val TAG = "TinCan.Cast"
+        /** True while the remote session owns the volume keys (logged by PhoneMuter). Main thread. */
+        var sessionActive = false
+            private set
         /** Without notification access we can't see the source's changes: retake on a timer. */
         private const val LEGACY_REASSERT_MS = 10_000L
         /**

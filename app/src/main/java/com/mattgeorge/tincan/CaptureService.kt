@@ -59,6 +59,11 @@ class CaptureService : Service() {
         main.postDelayed(notificationRefresh, 300)
     }
     private val notificationRefresh = Runnable { if (running) updateNotification(notificationLabel) }
+    /** Track changes: the notification shows the current track as text. */
+    private var shownTrack: String? = null
+    private val sourceListener: (SourceSessionWatcher.NowPlaying) -> Unit = {
+        if (trackText(it) != shownTrack) castVolumeListener()
+    }
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -167,6 +172,7 @@ class CaptureService : Service() {
         CaptureState.setSession(CaptureState.Session(label, pkg, uid, PORT))
         notificationLabel = label
         CastController.addVolumeListener(castVolumeListener)
+        SourceSessionWatcher.addListener(sourceListener)
         volumeKeys = BackgroundVolumeKeys(this).also { it.start() }
         phoneMuter = PhoneMuter(this).also { it.start() }
         updateNotification(label)
@@ -289,6 +295,7 @@ class CaptureService : Service() {
         }
         projection = null
         CastController.removeVolumeListener(castVolumeListener)
+        SourceSessionWatcher.removeListener(sourceListener)
         main.removeCallbacks(notificationRefresh)
         volumeKeys?.release()
         volumeKeys = null
@@ -363,6 +370,10 @@ class CaptureService : Service() {
 
     // ---- notification ----
 
+    /**
+     * A plain notification (not MediaStyle), so the lock screen shows only the source app's player:
+     * Cast device name, current track as text, Volume −/+ and Stop.
+     */
     private fun buildNotification(label: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
@@ -376,11 +387,17 @@ class CaptureService : Service() {
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val url = NetUtils.streamUrl(this, PORT) ?: "no Wi-Fi"
+        val device = CastController.connectedDeviceName
+        val track = trackText(SourceSessionWatcher.current)
+        shownTrack = track
+        val title = if (device != null) getString(R.string.notif_title_casting, device)
+        else getString(R.string.notif_title, label)
+        val text = track ?: if (device != null) getString(R.string.notif_text_app, label)
+        else getString(R.string.notif_text, NetUtils.streamUrl(this, PORT) ?: "no Wi-Fi")
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(getString(R.string.notif_title, label))
-            .setContentText(getString(R.string.notif_text, url))
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -395,6 +412,12 @@ class CaptureService : Service() {
         return builder
             .addAction(android.R.drawable.ic_media_pause, getString(R.string.stop), stopIntent)
             .build()
+    }
+
+    /** "Title – Artist", or null if the source app shows nothing (or we can't see it). */
+    private fun trackText(np: SourceSessionWatcher.NowPlaying): String? {
+        val title = np.title?.takeIf { np.hasSession && it.isNotBlank() } ?: return null
+        return listOfNotNull(title, np.artist?.takeIf { it.isNotBlank() }).joinToString(" – ")
     }
 
     private fun serviceIntent(action: String, requestCode: Int): PendingIntent = PendingIntent.getService(
