@@ -75,16 +75,16 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
 ## Test checklist
 
 - [x] Phone and laptop (and Chromecast) are on the **same Wi-Fi**.
-- [x] Open Tin Can and allow **microphone** (needed for any audio capture) and **notifications**.
-- [x] On Android 17+, also allow **local network access** (the "find and connect to devices on your
-      local network" prompt). The status shows *Local network: granted*, and within a few seconds
+- [x] Open Tin Can and go through setup (stage 6): **notifications**, **notification access**, and on
+      Android 17+ **local network access** (the "find and connect to devices on your local network"
+      prompt). The status details show *Local network: granted*, and within a few seconds
       *Discovered devices* is 1 or more. `adb logcat -s TinCan.Cast` shows `route ADDED: "<device>"`.
-      If you deny it, a "Local network access is needed to find Cast devices" note with an
-      **Open settings** button appears; grant it there and come back, and discovery restarts.
+      If you skip a step, a "Setup isn't finished" note on the main screen takes you back to it.
 - [x] Start **Musify** or **Jango** and start playing something.
-- [x] In Tin Can, pick that app in the dropdown.
-- [x] Tap **Start capture**, then accept the "start recording/casting" dialog (choose the entire screen if asked).
-      A "Tin Can is capturing …" notification with a **Stop** action appears.
+- [x] In Tin Can, tap the app row and pick that app; tap the *Cast to* row and pick your Cast device.
+- [x] Tap **Start and Cast**, allow audio recording the first time (it records only the chosen app),
+      then accept the "start recording/casting" dialog (choose the entire screen if asked).
+      A "Casting to …" notification with a **Stop** action appears.
 - [x] The status shows *State: CAPTURING*, the phone IP and the stream URL.
 - [x] **Level meter:** with music playing, *Level* moves and shows **AUDIO**; pause the app and it shows
       *silent* while *Silence: N filler blocks* starts counting up.
@@ -92,8 +92,8 @@ with pairing code*, then `adb pair <ip>:<pair-port>` and `adb connect <ip>:<port
       Network Stream*). You should hear the app, a second or two behind the phone.
       *Clients* goes to 1 and *Served* counts up.
 - [x] Also try `http://<phone-ip>:8080/status` for the JSON debug view.
-- [x] Tap the **Cast** button and pick your Chromecast. The receiver should show
-      "Tin Can – <app name>" and play. Check `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
+- [x] The receiver shows the track (or "Tin Can – <app name>") and plays. Check
+      `adb logcat -s TinCan.Cast` for `LOAD OK` / errors.
 - [x] Pause the app for a minute: the Chromecast should stay connected (it gets silence), and resume when the music does.
 - [x] Tap **Stop** (in the app or the notification): the notification disappears and the stream ends.
 
@@ -229,25 +229,93 @@ remote volume session active=…`.
 
 **5b. Volume keys with the plain notification (stage 5)**
 
+The stage 5b Toast was removed in stage 6: Android's own volume bar shows for Tin Can's remote
+session, so it gave the same feedback twice. (The bar was missing in the first 5b test, before a
+phone restart; it has shown since.)
+
 | Step | Expected | Result |
 |------|----------|--------|
 | Lock screen / notification shade while casting | One player only (the source app's); Tin Can's notification is a plain one with Volume −/+ and Stop | |
-| Volume keys with Tin Can in the background | Cast volume changes (`set volume -> NN% [media session]`), phone stays at 0. No system volume bar; a Toast shows *<device> · NN%* instead (`volume toast:` in the log) | |
-| Hold or tap a volume key quickly in the background | Toasts don't queue: at most one every ~0.7 s, showing the latest value | |
-| Many presses within 20 s in the background | Android limits background Toasts (about 3 per 20 s): later ones may be dropped (`Not showing more` in `adb logcat`). The volume still changes | |
-| Volume keys with Tin Can open | The in-app popup, no Toast | |
-| Volume from Google Home, a Nest Hub or the notification's Volume −/+ | Cast volume changes, no Toast | |
-| Volume keys on the lock screen (screen on) | Cast volume changes, phone stays at 0; a Toast shows | |
+| Volume keys with Tin Can in the background | Cast volume changes (`set volume -> NN% [media session]`), phone stays at 0. The system volume bar shows the Cast volume (`onRemoteVolumeChanged … showui? true` from `vol.VolumeDialogControl` in `adb logcat`) | |
+| Volume keys with Tin Can open | The in-app popup instead of the system bar | |
+| Volume keys on the lock screen (screen on) | Cast volume changes, phone stays at 0; the system volume bar shows | |
 | Volume keys with the screen off | Cast volume changes, phone stays at 0 | |
+| If the system bar doesn't show | Restart the phone and try again; note it here | |
 
 If the keys change the phone instead (`adjustSuggestedStreamVolume` in `adb shell dumpsys audio`),
 Android wants a media-style notification for the remote session: see the stage 5 prompt.
 
-**6. Default Media Receiver fallback**
+**6. Default Media Receiver fallback (stage 4)**
 
 Build without `-PcastReceiverAppId` (or with `CC1AD845`), cast. Expected: plays as in stage 3;
 the TV shows the track at cast time but doesn't update; status shows
 *Receiver: CC1AD845 (basic: no Tin Can channel)*. Result: ______
+
+### Stage 6 tests: setup, main screen, Start and Cast, app picker
+
+Logs: `adb logcat -s TinCan.Main TinCan.Cast TinCan.Source`. Start and Cast logs
+`start and cast: …` lines; the pickers log `app picked:` and `Cast device chosen:`.
+
+To see setup from scratch, clear Tin Can's data (this also forgets notification access and the
+chosen app and device): `adb shell pm clear com.mattgeorge.tincan`. A phone that already has
+everything allowed skips setup.
+
+**1. First-run setup**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Open Tin Can after `pm clear` | *Set up Tin Can*: a checklist of 3 steps, step 1 (Notifications) outlined | |
+| **Allow notifications** → Allow | Step 1 ticked, "Notifications are on.", **Next** | |
+| Step 2 | The why text and the "Before you tap the button" note (Android's warning explained) show **before** Android's screen opens | |
+| **Open notification access** | Tin Can's switch (or the app list) | |
+| Switch greyed out / "Restricted setting", then back | The restricted-setting help box is open, with **Open App info** | |
+| App info → ⋮ → Allow restricted settings → back → step 2 button → turn on | Step 2 ticked | |
+| Step 3 → **Allow local network access** → Allow | Step 3 ticked, **Done** goes to the main screen | |
+| Deny local network twice | "blocked" text; the button says **Open settings** | |
+| **Skip for now** on a step, finish setup | Main screen shows *Setup isn't finished: …*; tapping it opens setup at that step | |
+
+**2. Main screen**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Layout | App row and *Cast to* row at the top, big **Start and Cast**, the now-playing card, small *Details* at the bottom, ⚙ top right | |
+| Tap the app row | The app picker | |
+| Tap the *Cast to* row | "Cast to" list of devices, filling in as they're found; tick on the chosen one | |
+| *Cast to* row's second line | *Ready* (found), *Not found on this Wi-Fi yet*, *Connected*, or *Connected to X instead* | |
+| App row's second line | *Playing now* / *Not playing* for the chosen app (with notification access) | |
+| Tap the app row while casting | "Stop casting to change the app" | |
+
+**3. Start and Cast**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Chosen app is playing (has a media session) → **Start and Cast** | Capture dialog → button *Connecting to X…* → casting; button turns red **Stop**; log `sending play to …` | |
+| Chosen app paused (session still there) → **Start and Cast** | Casts, then the app starts playing by itself | |
+| Chosen app not running at all (force-stop it first) → **Start and Cast** | Casts, then the app opens ("… has nothing playing: opening it") | |
+| Decline the capture dialog | "Screen capture wasn't allowed…", button back to **Start and Cast** | |
+| Chosen device off / unplugged → **Start and Cast** | After up to ~25 s: "Couldn't connect to X…"; capture keeps running (button **Stop**); pick another device in *Cast to* and it switches | |
+| While casting, choose another device in *Cast to* | The cast moves to the new device | |
+| **Stop** | Capture stops, the Cast device stops (receiver closes), notification gone | |
+| Stop from the notification | Same, and the app's button is back to **Start and Cast** | |
+| No app or no device chosen → **Start and Cast** | Opens the app picker / the device list first | |
+
+**4. App picker**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| With an app playing | *Playing now* lists it at the top (*Playing now* / *paused* under the name), with its icon | |
+| *Recent* | Apps picked before (up to 5), not repeated from *Playing now* | |
+| Search box under them | Typing hides the two sections and filters *All apps* by name; icons on every row | |
+| No notification access | *Playing now* says to turn it on; tapping opens setup at step 2 | |
+| Pick an app | Back on the main screen with that app in the app row | |
+
+**5. Unchanged from stage 5**
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Lock screen while casting | Only the source app's player, plus Tin Can's plain notification | |
+| Volume keys with Tin Can open | The in-app volume popup | |
+| Volume keys in the background / locked | Cast volume changes, the system volume bar shows | |
 
 ## Publishing the custom receiver (GitHub Pages)
 
@@ -314,21 +382,21 @@ pencil (Edit) button → select all and paste the contents of `C:\repos\TinCan\r
 
 ### No track info, or the controls do nothing
 
-- *Source: no notification access*: allow it from the card on the main screen. For a sideloaded
-  APK, first App info → ⋮ → **Allow restricted settings**.
+- *Source: no notification access*: tap *Setup isn't finished* on the main screen (setup step 2).
+  For a sideloaded APK, first App info → ⋮ → **Allow restricted settings**.
 - *Source: no media session from …*: the app hasn't started its player yet. Play something in it.
   Some apps only create a media session once they play. Apps without a media session can still be
   cast, but without track info or remote controls.
 - *Receiver: … (basic: no Tin Can channel)*: the build uses the Default Media Receiver, or the
   receiver page on GitHub Pages is still the old one (see the previous section).
 
-### The Cast button finds no devices
+### The *Cast to* list finds no devices
 
-Check the status panel first:
+Check the *Details* at the bottom of the main screen first:
 
 - **`Local network: denied`** (Android 17+). Apps that target API 37 can't reach the local network,
   including the mDNS discovery that finds Cast devices, without the `ACCESS_LOCAL_NETWORK` runtime
-  permission. Tap **Open settings** in Tin Can (or Settings → Apps → Tin Can → Permissions) and allow
+  permission. Use setup step 3 (via *Setup isn't finished*), or Settings → Apps → Tin Can → Permissions, and allow
   local network / nearby devices access, then return to Tin Can. It rescans by itself.
 - **`Local network: granted` but `Discovered devices: 0`.** Watch discovery in logcat:
   ```powershell

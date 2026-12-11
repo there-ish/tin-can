@@ -1,11 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Tin Can</string>
-    <string name="pick_app">App to capture</string>
-    <string name="start_capture">Start capture</string>
     <string name="stop">Stop</string>
-    <string name="local_network_needed">Local network access is needed to find Cast devices</string>
     <string name="open_settings">Open settings</string>
+
+    <!-- Main screen -->
+    <string name="row_app">App</string>
+    <string name="row_device">Cast to</string>
+    <string name="choose_app">Choose an app</string>
+    <string name="choose_device">Choose a Cast device</string>
+    <string name="device_connected">Connected</string>
+    <string name="device_connecting">Connecting…</string>
+    <string name="device_available">Ready</string>
+    <string name="device_not_seen">Not found on this Wi-Fi yet</string>
+    <string name="device_other_connected">Connected to %1$s instead</string>
+    <string name="app_playing">Playing now</string>
+    <string name="app_not_playing">Not playing</string>
+    <string name="app_change_while_running">Stop casting to change the app</string>
+    <string name="start_and_cast">Start and Cast</string>
+    <string name="starting">Starting…</string>
+    <string name="connecting_to">Connecting to %1$s…</string>
+    <string name="status_details">Details</string>
+    <string name="setup_incomplete">Setup isn\'t finished: %1$s. Tap to finish.</string>
+    <string name="setup_missing_notifications">notifications are off</string>
+    <string name="setup_missing_access">notification access is off</string>
+    <string name="setup_missing_network">local network access is off</string>
+    <string name="mic_needed">Tin Can needs the audio-recording permission to capture the app\'s sound. It only records the app you choose, never the microphone.</string>
+    <string name="capture_denied">Screen capture wasn\'t allowed, so Tin Can can\'t hear the app</string>
+    <string name="cast_failed">Couldn\'t connect to %1$s. Check it\'s on and on the same Wi-Fi, or choose another device.</string>
+    <string name="opening_source">%1$s has nothing playing: opening it. Start a song there.</string>
+    <string name="app_missing">%1$s isn\'t installed any more</string>
+
+    <!-- Cast device picker -->
+    <string name="device_picker_title">Cast to</string>
+    <string name="device_picker_searching">Looking for Cast devices on this Wi-Fi…</string>
+    <string name="device_picker_no_network">Tin Can can\'t look for devices until you allow local network access.</string>
+
+    <!-- App picker -->
+    <string name="app_picker_title">Choose an app</string>
+    <string name="app_picker_playing">Playing now</string>
+    <string name="app_picker_recent">Recent</string>
+    <string name="app_picker_all">All apps</string>
+    <string name="app_picker_search">Search apps</string>
+    <string name="app_picker_no_access">Turn on notification access to see which apps are playing.</string>
+    <string name="app_picker_nothing_playing">No app is playing right now.</string>
+    <string name="app_picker_no_results">No apps match.</string>
+    <string name="app_picker_loading">Loading apps…</string>
+    <string name="app_picker_paused">paused</string>
+
+    <!-- First-run setup -->
+    <string name="setup_title">Set up Tin Can</string>
+    <string name="setup_step_of">Step %1$d of %2$d</string>
+    <string name="setup_step_notifications">Notifications</string>
+    <string name="setup_step_access">Notification access</string>
+    <string name="setup_step_network">Local network</string>
+    <string name="setup_next">Next</string>
+    <string name="setup_done">Done</string>
+    <string name="setup_skip">Skip for now</string>
+    <string name="setup_notifications_title">Allow notifications</string>
+    <string name="setup_notifications_body">While Tin Can casts, it shows a notification with the Cast device, the current track, Volume − and + and Stop. Android needs your OK to show it.</string>
+    <string name="setup_notifications_button">Allow notifications</string>
+    <string name="setup_notifications_blocked">Notifications are blocked. Turn them on in Android\'s settings for Tin Can, then come back.</string>
+    <string name="setup_notifications_done">Notifications are on.</string>
+    <string name="setup_access_button">Open notification access</string>
+    <string name="setup_access_note_title">Before you tap the button</string>
+    <string name="setup_access_done">Notification access is on.</string>
+    <string name="setup_access_help_link">Switch greyed out, or a \"Restricted setting\" message?</string>
+    <string name="setup_network_title">Find your Cast devices</string>
+    <string name="setup_network_body">To find your TV, Nest Hub or speaker, Android asks whether Tin Can may find and connect to devices on your local network. Tin Can only talks to Cast devices and serves the audio stream to them.</string>
+    <string name="setup_network_button">Allow local network access</string>
+    <string name="setup_network_blocked">Local network access is blocked. Open Tin Can\'s settings → Permissions, allow it, then come back.</string>
+    <string name="setup_network_done">Local network access is on.</string>
+    <string name="setup_network_not_needed">Nothing to do: this Android version doesn\'t ask for it.</string>
     <string name="notif_channel">Audio capture</string>
     <string name="notif_title">Tin Can is capturing %1$s</string>
     <string name="notif_title_casting">Casting to %1$s</string>
@@ -21,8 +87,6 @@
     <string name="notif_access_title">Show what\'s playing</string>
     <string name="notif_access_why">To show the track and album art on your TV, Nest Hub and lock screen, and to pause, play and skip from there, Tin Can needs <b>notification access</b>. Android only lets apps with this access see other apps\' media players. Tin Can doesn\'t read or keep your notifications.</string>
     <string name="notif_access_warning">Android will warn that Tin Can can read all notifications, including messages. Tin Can only uses this to see what\'s playing in the app you choose. It doesn\'t read, store or send anything else.</string>
-    <string name="notif_access_continue">Continue</string>
-    <string name="notif_access_open">Allow notification access</string>
     <string name="notif_access_restricted">Switch greyed out, or a \"Restricted setting\" message? Android blocks this for apps installed outside the Play Store. Open App info, tap ⋮ (top right) → <b>Allow restricted settings</b>, confirm, then come back and tap the button above again.</string>
     <string name="open_app_info">Open App info</string>
     <string name="np_art">Album art</string>
@@ -36,5 +100,4 @@
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="cast_volume_percent">%1$d%%</string>
-    <string name="volume_toast">%1$s · %2$d%%</string>
 </resources>

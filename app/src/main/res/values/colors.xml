@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#1E2A38</color>
+    <!-- Tin Can accent (big Start and Cast button, ticks, links) and the Stop colour -->
+    <color name="tin_accent">#2F7D95</color>
+    <color name="tin_stop">#C0392B</color>
+    <color name="tin_on_accent">#FFFFFF</color>
+    <color name="tin_note_background">#1F2F7D95</color>
 </resources>

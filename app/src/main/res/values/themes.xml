@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- AppCompat theme: MediaRouteButton needs an AppCompat theme with an opaque background. -->
-    <style name="Theme.TinCan" parent="Theme.AppCompat.DayNight.NoActionBar" />
+    <!-- AppCompat theme (the Cast SDK's dialogs need one, with an opaque background). -->
+    <style name="Theme.TinCan" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/tin_accent</item>
+        <item name="colorAccent">@color/tin_accent</item>
+    </style>
+
+    <!-- Section headers: small, coloured, bold -->
+    <style name="TinCan.SectionHeader" parent="">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/tin_accent</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:letterSpacing">0.05</item>
+    </style>
+
+    <!-- The big primary buttons (Start and Cast, setup steps) -->
+    <style name="TinCan.BigButton" parent="">
+        <item name="android:layout_height">64dp</item>
+        <item name="android:background">@drawable/bg_big_button</item>
+        <item name="android:textColor">@color/tin_on_accent</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
 </resources>

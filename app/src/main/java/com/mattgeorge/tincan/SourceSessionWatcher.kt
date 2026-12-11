@@ -103,6 +103,37 @@ object SourceSessionWatcher {
         rescan()
     }
 
+    /**
+     * Packages with an active media session right now, playing ones first (the app picker's
+     * "Playing now"). Empty without notification access. Main thread.
+     */
+    fun activePackages(): List<String> {
+        val m = msm ?: return emptyList()
+        if (!hasAccess) return emptyList()
+        val sessions = try {
+            m.getActiveSessions(TinCanNotificationListener.component(app))
+        } catch (e: SecurityException) {
+            return emptyList()
+        }
+        return sessions
+            .sortedByDescending { isPlaying(it.playbackState) } // stable: keeps the system's order otherwise
+            .map { it.packageName }
+            .filter { it != app.packageName }
+            .distinct()
+    }
+
+    /** The package is playing right now (as far as its media session says). Main thread. */
+    fun isPackagePlaying(packageName: String): Boolean {
+        val m = msm ?: return false
+        if (!hasAccess) return false
+        return try {
+            m.getActiveSessions(TinCanNotificationListener.component(app))
+                .any { it.packageName == packageName && isPlaying(it.playbackState) }
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
     // ---- transport controls (no-ops when the source has no session) ----
 
     fun play() = transport("play") { it.play() }

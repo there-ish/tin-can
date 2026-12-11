@@ -5,7 +5,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
-import androidx.mediarouter.app.MediaRouteButton
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.Cast
@@ -15,20 +14,20 @@ import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
-import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import org.json.JSONObject
-import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
- * App-wide Cast glue. When a Cast session starts (or resumes) while capture is running, or when
+ * App-wide Cast glue. Lists the Cast devices MediaRouter discovers ([devices]) and starts a session
+ * on the chosen one ([castTo]) by selecting its route, which the Cast SDK turns into a CastSession;
+ * [endSession] stops it. When a Cast session starts (or resumes) while capture is running, or when
  * capture starts while a session is connected, it loads http://<phone-ip>:8080/live.aac on the
  * receiver as a LIVE audio/aac stream. Every step, including MediaRouter discovery (routes
  * added/removed/selected), is logged under the tag "TinCan.Cast":
@@ -46,7 +45,6 @@ object CastController {
     /** The session whose receiver volume we watch (status panel + logs). */
     private var volumeSession: CastSession? = null
     private var lastLoggedVolume = ""
-    private var pendingButton: WeakReference<MediaRouteButton>? = null
 
     private var mediaRouter: MediaRouter? = null
     private var routeSelector: MediaRouteSelector? = null
@@ -55,14 +53,9 @@ object CastController {
     private var activeScan = false
 
     /** Idempotent. Call from the main thread with any context. */
-    fun init(context: Context, button: MediaRouteButton) {
+    fun init(context: Context) {
         appContext = context.applicationContext
-        if (castContext != null) {
-            setUpButton(button)
-            return
-        }
-        pendingButton = WeakReference(button)
-        if (initStarted) return
+        if (castContext != null || initStarted) return
         initStarted = true
         log("init: receiver app id = ${BuildConfig.CAST_RECEIVER_APP_ID}")
         CastContext.getSharedInstance(appContext, Executors.newSingleThreadExecutor())
@@ -70,8 +63,6 @@ object CastController {
                 castContext = cc
                 cc.sessionManager.addSessionManagerListener(sessionListener, CastSession::class.java)
                 CaptureState.addListener { session -> if (session != null) loadIfReady("capture started") }
-                pendingButton?.get()?.let(::setUpButton)
-                pendingButton = null
                 log("CastContext ready")
                 val selector = cc.mergedSelector
                 if (selector != null) {
@@ -79,6 +70,7 @@ object CastController {
                     mediaRouter = MediaRouter.getInstance(appContext)
                     logRoute("route selector: $selector")
                     applyDiscovery()
+                    selectPendingIfFound()
                 } else {
                     logError("CastContext has no route selector; device discovery unavailable")
                 }
@@ -94,14 +86,6 @@ object CastController {
                 initStarted = false
                 logError("CastContext init failed (Google Play services missing/outdated?): ${e.message}", e)
             }
-    }
-
-    private fun setUpButton(button: MediaRouteButton) {
-        try {
-            CastButtonFactory.setUpMediaRouteButton(appContext, button)
-        } catch (e: Exception) {
-            logError("setUpMediaRouteButton failed: ${e.message}", e)
-        }
     }
 
     /** Ask MediaRouter to discover Cast devices. Call from Activity.onStart (main thread). */
@@ -134,6 +118,91 @@ object CastController {
         return router.routes.count { isCastRoute(it, selector) }
     }
 
+    /** A Cast device as the device picker shows it. */
+    data class Device(val routeId: String, val name: String, val description: String?)
+
+    /** Cast devices MediaRouter can see now, by name. Main thread. */
+    fun devices(): List<Device> {
+        val router = mediaRouter ?: return emptyList()
+        val selector = routeSelector ?: return emptyList()
+        return router.routes.filter { isCastRoute(it, selector) }
+            .map { Device(it.id, it.name, it.description?.takeIf(String::isNotBlank)) }
+            .sortedBy { it.name.lowercase() }
+    }
+
+    /** Called on the main thread when the device list changes. */
+    fun addDevicesListener(l: () -> Unit) { devicesListeners.add(l) }
+    fun removeDevicesListener(l: () -> Unit) { devicesListeners.remove(l) }
+    private val devicesListeners = CopyOnWriteArraySet<() -> Unit>()
+    private fun notifyDevices() = devicesListeners.forEach { it() }
+
+    /** True if the connected session is on [device] (route id, or the same name). Main thread. */
+    fun isConnectedTo(device: AppSettings.CastDevice): Boolean {
+        if (!isConnected) return false
+        val selected = mediaRouter?.selectedRoute
+        return selected?.id == device.routeId || connectedDeviceName == device.name
+    }
+
+    /** elapsedRealtime of the last failed session start (0 = none), so Start and Cast can give up early. */
+    @Volatile var lastStartFailedAtMs = 0L
+        private set
+
+    /** Waiting for this device to show up in discovery before selecting it. */
+    private var pendingCast: AppSettings.CastDevice? = null
+
+    /**
+     * Start a Cast session on [device] (switching from another device if needed). If discovery
+     * hasn't found it yet, select it as soon as it appears; [cancelPendingCast] gives up. Main thread.
+     */
+    fun castTo(device: AppSettings.CastDevice) {
+        if (isConnectedTo(device)) {
+            log("already connected to ${device.name}")
+            loadIfReady("already connected")
+            return
+        }
+        val route = findRoute(device)
+        if (route != null) {
+            pendingCast = null
+            log("connecting to ${device.name}")
+            route.select()
+        } else {
+            pendingCast = device
+            log("looking for ${device.name}...")
+            rescan()
+        }
+    }
+
+    fun cancelPendingCast() {
+        if (pendingCast == null) return
+        pendingCast = null
+        applyDiscovery()
+    }
+
+    /** End the Cast session and stop the receiver app. Main thread. */
+    fun endSession() {
+        pendingCast = null
+        val sm = castContext?.sessionManager ?: return
+        if (sm.currentCastSession != null) {
+            log("ending Cast session")
+            sm.endCurrentSession(true)
+        }
+    }
+
+    private fun findRoute(device: AppSettings.CastDevice): MediaRouter.RouteInfo? {
+        val router = mediaRouter ?: return null
+        val selector = routeSelector ?: return null
+        val routes = router.routes.filter { isCastRoute(it, selector) }
+        return routes.firstOrNull { it.id == device.routeId } ?: routes.firstOrNull { it.name == device.name }
+    }
+
+    private fun selectPendingIfFound() {
+        val device = pendingCast ?: return
+        val route = findRoute(device) ?: return
+        pendingCast = null
+        log("found ${device.name}; connecting")
+        route.select()
+    }
+
     private fun isCastRoute(route: MediaRouter.RouteInfo, selector: MediaRouteSelector) =
         !route.isDefault && !route.isBluetooth && route.isEnabled && route.matchesSelector(selector)
 
@@ -141,7 +210,8 @@ object CastController {
         val router = mediaRouter ?: return
         val selector = routeSelector ?: return
         router.removeCallback(routeCallback)
-        if (discoveryWanted) {
+        // A pending castTo keeps discovery going even with no Tin Can screen visible.
+        if (discoveryWanted || pendingCast != null) {
             var flags = MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY
             if (activeScan) flags = flags or MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN
             router.addCallback(selector, routeCallback, flags)
@@ -152,10 +222,19 @@ object CastController {
     }
 
     private val routeCallback = object : MediaRouter.Callback() {
-        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) =
+        override fun onRouteAdded(router: MediaRouter, route: MediaRouter.RouteInfo) {
             logRoute("route ADDED: ${routeName(route)} (now ${discoveredDeviceCount()} device(s))")
-        override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) =
+            notifyDevices()
+            selectPendingIfFound()
+        }
+        override fun onRouteRemoved(router: MediaRouter, route: MediaRouter.RouteInfo) {
             logRoute("route REMOVED: ${routeName(route)} (now ${discoveredDeviceCount()} device(s))")
+            notifyDevices()
+        }
+        override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) {
+            notifyDevices()
+            selectPendingIfFound()
+        }
         override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
             logRoute("route SELECTED: ${routeName(route)} (reason=$reason)")
         override fun onRouteUnselected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) =
@@ -172,8 +251,11 @@ object CastController {
             ReceiverLink.attach(appContext, session)
             loadIfReady("session started")
         }
-        override fun onSessionStartFailed(session: CastSession, error: Int) =
+        override fun onSessionStartFailed(session: CastSession, error: Int) {
+            lastStartFailedAtMs = SystemClock.elapsedRealtime()
             logError("session start FAILED: ${statusName(error)}")
+            notifyVolumeListeners() // lets a waiting Start and Cast notice
+        }
         override fun onSessionEnding(session: CastSession) = log("session ending")
         override fun onSessionEnded(session: CastSession, error: Int) {
             log("session ended (${statusName(error)})")

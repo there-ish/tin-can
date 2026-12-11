@@ -4,48 +4,52 @@ import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.mediarouter.app.MediaRouteButton
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Single screen: pick an app, start/stop capture, Cast button, live status text.
+ * Main screen: the chosen app and Cast device at the top (tap either to change), one big
+ * Start and Cast button that becomes Stop, the now-playing card, and small status details at the
+ * bottom. Settings top right.
+ *
+ * Start and Cast: audio-recording permission if missing, the screen-capture consent (single-use,
+ * so every start asks), then capture + a Cast session on the chosen device. Once both are up, it
+ * sends play to the chosen app if it has a media session, or opens the app if it has none.
+ *
  * Status is refreshed by polling [CaptureState] twice a second.
  */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var spinner: Spinner
-    private lateinit var toggle: Button
+    private lateinit var startButton: Button
     private lateinit var status: TextView
-    private lateinit var localNetworkPanel: View
-    private lateinit var notificationAccessCard: View
+    private lateinit var setupCard: TextView
+    private lateinit var appRow: View
+    private lateinit var appIcon: ImageView
+    private lateinit var appName: TextView
+    private lateinit var appSub: TextView
+    private lateinit var deviceIcon: ImageView
+    private lateinit var deviceName: TextView
+    private lateinit var deviceSub: TextView
     private lateinit var nowPlayingCard: View
     private lateinit var npArt: ImageView
     private lateinit var npTitle: TextView
@@ -56,10 +60,12 @@ class MainActivity : AppCompatActivity() {
     private var shownArtSet = false
     private val nowPlayingListener: (SourceSessionWatcher.NowPlaying) -> Unit = { renderNowPlaying() }
     private lateinit var volumePopup: CastVolumePopup
-    private var apps: List<LaunchableApp> = emptyList()
+    private lateinit var devicePicker: CastDevicePicker
 
-    /** The user said no to ACCESS_LOCAL_NETWORK (or the system auto-denied it). */
-    private var localNetworkDenied = false
+    /** The chosen app (null: none chosen, or uninstalled), and its icon. */
+    private var app: LaunchableApp? = null
+    private var appIconDrawable: Drawable? = null
+
     /** Last seen grant state, to rescan for Cast devices when it flips to granted. */
     private var localNetworkWasGranted = false
 
@@ -71,28 +77,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val permissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-            Log.i(TAG, "permissions: $results")
-            if (results[Manifest.permission.RECORD_AUDIO] == false) {
-                toast("RECORD_AUDIO is required to capture app audio")
-            }
-            if (needsLocalNetworkPermission && results[Manifest.permission.ACCESS_LOCAL_NETWORK] == false) {
-                localNetworkDenied = true
-            }
-            render()
+    private val micLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            Log.i(TAG, "RECORD_AUDIO ${if (ok) "granted" else "denied"}")
+            if (ok) startAndCast() else toast(getString(R.string.mic_needed))
         }
 
     /** Each launch yields a fresh, single-use consent token that goes straight to the service. */
     private val projectionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            val app = selectedApp()
+            val p = pending
             val data = result.data
-            if (result.resultCode != Activity.RESULT_OK || data == null || app == null) {
-                toast("Capture permission denied")
+            if (p == null || result.resultCode != Activity.RESULT_OK || data == null) {
+                Log.i(TAG, "start and cast: screen capture not allowed")
+                pending = null
+                toast(getString(R.string.capture_denied))
+                render()
                 return@registerForActivityResult
             }
-            CaptureService.start(this, result.resultCode, data, app)
+            Log.i(TAG, "start and cast: capture ${p.app.label}, cast to ${p.device.name}")
+            CaptureState.lastError = null
+            CaptureService.start(this, result.resultCode, data, p.app)
+            CastController.castTo(p.device)
+            pending = p.copy(phase = Phase.CONNECTING, sinceMs = SystemClock.elapsedRealtime())
+            render()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,12 +114,16 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        spinner = findViewById(R.id.appSpinner)
-        toggle = findViewById(R.id.toggleButton)
+        startButton = findViewById(R.id.startButton)
         status = findViewById(R.id.statusText)
-        localNetworkPanel = findViewById(R.id.localNetworkPanel)
-        findViewById<Button>(R.id.openSettingsButton).setOnClickListener { openAppSettings() }
-        notificationAccessCard = findViewById(R.id.notificationAccessCard)
+        setupCard = findViewById(R.id.setupCard)
+        appRow = findViewById(R.id.appRow)
+        appIcon = findViewById(R.id.appIcon)
+        appName = findViewById(R.id.appName)
+        appSub = findViewById(R.id.appSub)
+        deviceIcon = findViewById(R.id.deviceIcon)
+        deviceName = findViewById(R.id.deviceName)
+        deviceSub = findViewById(R.id.deviceSub)
         nowPlayingCard = findViewById(R.id.nowPlayingCard)
         npArt = findViewById(R.id.npArt)
         npTitle = findViewById(R.id.npTitle)
@@ -120,40 +132,44 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.npPrevious).setOnClickListener { SourceSessionWatcher.previous() }
         npPlayPause.setOnClickListener { SourceSessionWatcher.togglePlayPause() }
         findViewById<View>(R.id.npNext).setOnClickListener { SourceSessionWatcher.next() }
-        findViewById<Button>(R.id.notificationAccessButton).setOnClickListener { explainNotificationAccess() }
-        findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppSettings() }
-        localNetworkWasGranted = localNetworkGranted()
 
-        apps = LaunchableApp.loadAll(packageManager, packageName)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, apps)
-        val prefs = getPreferences(MODE_PRIVATE)
-        val savedIndex = apps.indexOfFirst { it.packageName == prefs.getString(PREF_APP, null) }
-        if (savedIndex >= 0) spinner.setSelection(savedIndex)
-        CaptureState.session?.let { SourceSessionWatcher.follow(it.packageName) }
-            ?: SourceSessionWatcher.follow(selectedApp()?.packageName)
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                prefs.edit { putString(PREF_APP, apps[position].packageName) }
-                if (!CaptureState.isRunning) SourceSessionWatcher.follow(apps[position].packageName)
+        appRow.setOnClickListener {
+            if (CaptureState.isRunning || pending != null) {
+                toast(getString(R.string.app_change_while_running))
+            } else {
+                startActivity(Intent(this, AppPickerActivity::class.java))
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
-
-        toggle.setOnClickListener {
-            if (CaptureState.isRunning) CaptureService.stop(this) else requestCapture()
+        devicePicker = CastDevicePicker(this) { device ->
+            Log.i(TAG, "Cast device chosen: ${device.name} [${device.routeId}]")
+            // Already casting: move to the new device now (the stream reloads on the new session).
+            if (CaptureState.isRunning && pending == null) CastController.castTo(device)
+            render()
         }
-
+        findViewById<View>(R.id.deviceRow).setOnClickListener { devicePicker.show() }
+        startButton.setOnClickListener {
+            if (CaptureState.isRunning || pending?.phase == Phase.CONNECTING) stopAll() else startAndCast()
+        }
+        setupCard.setOnClickListener {
+            startActivity(SetupActivity.intent(this, SetupActivity.firstMissingStep(this)))
+        }
         findViewById<View>(R.id.settingsButton).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         volumePopup = CastVolumePopup(this, root)
+        localNetworkWasGranted = Permissions.localNetworkOn(this)
 
-        CastController.init(this, findViewById<MediaRouteButton>(R.id.castButton))
-        requestRuntimePermissions()
+        CastController.init(this)
+        if (savedInstanceState == null && !AppSettings.setupDone(this)) {
+            // Everything already allowed (e.g. an update from an earlier stage): nothing to set up.
+            if (SetupActivity.firstMissingStep(this) == null) AppSettings.setSetupDone(this)
+            else startActivity(SetupActivity.intent(this))
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        loadChosenApp()
         CastController.startDiscovery()
         handler.post(ticker)
         SourceSessionWatcher.addListener(nowPlayingListener)
@@ -181,81 +197,64 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Back from the notification access screen, maybe with access granted.
+        // Back from setup or a system screen, maybe with notification access granted.
         SourceSessionWatcher.refresh()
     }
 
     override fun onStop() {
         volumePopup.dismiss()
+        devicePicker.dismiss()
         handler.removeCallbacks(ticker)
         SourceSessionWatcher.removeListener(nowPlayingListener)
         CastController.stopDiscovery()
         super.onStop()
     }
 
-    private fun requestRuntimePermissions() {
-        val wanted = buildList {
-            add(Manifest.permission.RECORD_AUDIO)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
-            if (needsLocalNetworkPermission) add(Manifest.permission.ACCESS_LOCAL_NETWORK)
-        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (wanted.isNotEmpty()) permissionLauncher.launch(wanted.toTypedArray())
+    /** Read the chosen app from the settings (the picker writes it) and follow its media session. */
+    private fun loadChosenApp() {
+        val pkg = AppSettings.selectedApp(this)
+        if (pkg != app?.packageName || app == null) {
+            app = pkg?.let { LaunchableApp.forPackage(packageManager, it) }
+            appIconDrawable = app?.let {
+                try {
+                    packageManager.getApplicationIcon(it.packageName)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            if (pkg != null && app == null) Log.w(TAG, "chosen app $pkg is no longer installed")
+        }
+        SourceSessionWatcher.follow(CaptureState.session?.packageName ?: app?.packageName)
     }
 
-    /** Android 17+ gates LAN access (incl. mDNS Cast discovery) behind a runtime permission. */
-    private val needsLocalNetworkPermission: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+    // ---- Start and Cast ----
 
-    private fun localNetworkGranted(): Boolean =
-        !needsLocalNetworkPermission ||
-            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_LOCAL_NETWORK) ==
-            PackageManager.PERMISSION_GRANTED
+    private enum class Phase { ASKING, CONNECTING }
 
-    private fun openAppSettings() {
-        startActivity(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
-        )
-    }
+    /** A Start and Cast in progress. Process-wide so it survives the activity being recreated. */
+    private data class PendingStart(
+        val app: LaunchableApp,
+        val device: AppSettings.CastDevice,
+        val phase: Phase,
+        val sinceMs: Long = SystemClock.elapsedRealtime(),
+    )
 
-    /** Android's warning sounds alarming; say what Tin Can actually does before it appears. */
-    private fun explainNotificationAccess() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.notif_access_title)
-            .setMessage(R.string.notif_access_warning)
-            .setPositiveButton(R.string.notif_access_continue) { _, _ -> openNotificationAccess() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    /** Straight to Tin Can's switch where the system supports it, else the list of apps. */
-    private fun openNotificationAccess() {
-        val list = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            startActivity(list)
+    private fun startAndCast() {
+        val a = app
+        if (a == null) {
+            startActivity(Intent(this, AppPickerActivity::class.java))
             return
         }
-        val detail = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
-            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
-            TinCanNotificationListener.component(this).flattenToString(),
-        )
-        try {
-            startActivity(detail)
-        } catch (_: ActivityNotFoundException) {
-            startActivity(list)
-        }
-    }
-
-    private fun requestCapture() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestRuntimePermissions()
+        val device = AppSettings.castDevice(this)
+        if (device == null) {
+            devicePicker.show()
             return
         }
-        if (selectedApp() == null) {
-            toast("Pick an app first")
+        if (!Permissions.recordAudioOn(this)) {
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        pending = PendingStart(a, device, Phase.ASKING)
         val mpm = getSystemService(MediaProjectionManager::class.java)
         // Android 14+: ask for the whole display; the "single app" share option is about video
         // and isn't needed for playback capture.
@@ -265,29 +264,160 @@ class MainActivity : AppCompatActivity() {
             mpm.createScreenCaptureIntent()
         }
         projectionLauncher.launch(intent)
+        render()
     }
 
-    private fun selectedApp(): LaunchableApp? = apps.getOrNull(spinner.selectedItemPosition)
+    /** Called from the ticker: once capture runs and the chosen device is connected, start the app. */
+    private fun checkPendingStart() {
+        val p = pending ?: return
+        if (p.phase != Phase.CONNECTING) return
+        val error = CaptureState.lastError
+        when {
+            !CaptureState.isRunning && error != null -> {
+                Log.w(TAG, "start and cast: capture failed: $error")
+                pending = null
+                CastController.cancelPendingCast()
+                toast(error)
+            }
+            CaptureState.isRunning && CastController.isConnectedTo(p.device) -> {
+                pending = null
+                startSourceApp(p.app)
+            }
+            CastController.lastStartFailedAtMs > p.sinceMs ||
+                SystemClock.elapsedRealtime() - p.sinceMs > CONNECT_TIMEOUT_MS -> {
+                Log.w(TAG, "start and cast: couldn't connect to ${p.device.name}")
+                pending = null
+                CastController.cancelPendingCast()
+                toast(getString(R.string.cast_failed, p.device.name))
+            }
+        }
+    }
+
+    /** Play in the source app if it has a media session; otherwise open it so the user can start it. */
+    private fun startSourceApp(a: LaunchableApp) {
+        val np = SourceSessionWatcher.current
+        if (np.packageName == a.packageName && np.hasSession) {
+            Log.i(TAG, "start and cast: casting; sending play to ${a.label}")
+            SourceSessionWatcher.play()
+            return
+        }
+        Log.i(TAG, "start and cast: casting; ${a.label} has no media session, opening it")
+        val launch = packageManager.getLaunchIntentForPackage(a.packageName)
+        if (launch == null) {
+            toast(getString(R.string.app_missing, a.label))
+            return
+        }
+        try {
+            startActivity(launch)
+            toast(getString(R.string.opening_source, a.label))
+        } catch (e: ActivityNotFoundException) {
+            toast(getString(R.string.app_missing, a.label))
+        }
+    }
+
+    private fun stopAll() {
+        Log.i(TAG, "stop: capture and Cast session")
+        pending = null
+        CastController.cancelPendingCast()
+        if (CaptureState.isRunning) CaptureService.stop(this)
+        CastController.endSession()
+        render()
+    }
+
+    // ---- rendering ----
 
     private fun render() {
-        val s = CaptureState.session
-        val running = s != null
-        toggle.text = getString(if (running) R.string.stop else R.string.start_capture)
-        spinner.isEnabled = !running
+        checkPendingStart()
+        val running = CaptureState.isRunning
+        val p = pending
+        val device = AppSettings.castDevice(this)
 
-        val localNet = localNetworkGranted()
+        // Big button
+        when {
+            p?.phase == Phase.CONNECTING -> {
+                startButton.text = getString(R.string.connecting_to, p.device.name)
+                startButton.setBackgroundResource(R.drawable.bg_big_button_stop)
+                startButton.isEnabled = true
+            }
+            p?.phase == Phase.ASKING -> {
+                startButton.setText(R.string.starting)
+                startButton.setBackgroundResource(R.drawable.bg_big_button)
+                startButton.isEnabled = false
+            }
+            running -> {
+                startButton.setText(R.string.stop)
+                startButton.setBackgroundResource(R.drawable.bg_big_button_stop)
+                startButton.isEnabled = true
+            }
+            else -> {
+                startButton.setText(R.string.start_and_cast)
+                startButton.setBackgroundResource(R.drawable.bg_big_button)
+                startButton.isEnabled = true
+            }
+        }
+        startButton.alpha = if (startButton.isEnabled) 1f else 0.6f
+
+        // App row
+        val a = app
+        appName.text = a?.label ?: getString(R.string.choose_app)
+        if (appIconDrawable != null) appIcon.setImageDrawable(appIconDrawable) else appIcon.setImageResource(R.drawable.ic_apps)
+        val np = SourceSessionWatcher.current
+        appSub.text = when {
+            a == null || !SourceSessionWatcher.hasAccess || np.packageName != a.packageName -> ""
+            np.hasSession && np.playing -> getString(R.string.app_playing)
+            else -> getString(R.string.app_not_playing)
+        }
+        appSub.visibility = if (appSub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        appRow.alpha = if (running || p != null) 0.6f else 1f
+
+        // Device row
+        deviceName.text = device?.name ?: getString(R.string.choose_device)
+        val connectedHere = device != null && CastController.isConnectedTo(device)
+        deviceIcon.setImageResource(if (connectedHere) R.drawable.ic_cast_connected else R.drawable.ic_cast)
+        deviceSub.text = when {
+            device == null -> ""
+            p?.phase == Phase.CONNECTING -> getString(R.string.device_connecting)
+            connectedHere -> getString(R.string.device_connected)
+            CastController.isConnected ->
+                getString(R.string.device_other_connected, CastController.connectedDeviceName ?: "?")
+            CastController.devices().any { it.routeId == device.routeId || it.name == device.name } ->
+                getString(R.string.device_available)
+            else -> getString(R.string.device_not_seen)
+        }
+        deviceSub.visibility = if (deviceSub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+
+        // Setup note (only once setup was gone through and something was skipped)
+        val missing = if (AppSettings.setupDone(this)) SetupActivity.firstMissingStep(this) else null
+        setupCard.visibility = if (missing != null) View.VISIBLE else View.GONE
+        if (missing != null) {
+            setupCard.text = getString(
+                R.string.setup_incomplete,
+                getString(
+                    when (missing) {
+                        SetupActivity.STEP_NOTIFICATIONS -> R.string.setup_missing_notifications
+                        SetupActivity.STEP_ACCESS -> R.string.setup_missing_access
+                        else -> R.string.setup_missing_network
+                    },
+                ),
+            )
+        }
+
+        val localNet = Permissions.localNetworkOn(this)
         if (localNet && !localNetworkWasGranted) {
-            // Granted just now (dialog or Settings): devices blocked so far need a fresh scan.
+            // Granted just now (setup or Settings): devices blocked so far need a fresh scan.
             Log.i(TAG, "ACCESS_LOCAL_NETWORK granted; rescanning for Cast devices")
-            localNetworkDenied = false
             CastController.rescan()
         }
         localNetworkWasGranted = localNet
-        localNetworkPanel.visibility = if (!localNet && localNetworkDenied) View.VISIBLE else View.GONE
-        notificationAccessCard.visibility =
-            if (TinCanNotificationListener.isGranted(this)) View.GONE else View.VISIBLE
-        renderNowPlaying()
 
+        renderNowPlaying()
+        renderStatus(localNet)
+    }
+
+    /** The small status details at the bottom (as before stage 6, in smaller type). */
+    private fun renderStatus(localNet: Boolean) {
+        val s = CaptureState.session
+        val running = s != null
         val ip = NetUtils.wifiIpv4(this)
         val server = CaptureState.server
         val db = CaptureState.peakDbfs
@@ -308,7 +438,7 @@ class MainActivity : AppCompatActivity() {
             }
             appendLine(
                 "Local network: " + when {
-                    !needsLocalNetworkPermission -> "granted (no permission needed before Android 17)"
+                    !Permissions.localNetworkNeeded -> "granted (no permission needed before Android 17)"
                     localNet -> "granted"
                     else -> "denied"
                 },
@@ -352,7 +482,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         nowPlayingCard.visibility = View.VISIBLE
-        val appLabel = apps.firstOrNull { it.packageName == np.packageName }?.label
+        val appLabel = app?.takeIf { it.packageName == np.packageName }?.label
+            ?: CaptureState.session?.takeIf { it.packageName == np.packageName }?.appLabel
         when {
             np.packageName == null -> {
                 npTitle.text = getString(R.string.np_no_app)
@@ -400,6 +531,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val TAG = "TinCan.Main"
-        const val PREF_APP = "selected_package"
+        /** Give up on the Cast connection after this long (device off, wrong Wi-Fi). */
+        const val CONNECT_TIMEOUT_MS = 25_000L
+        private var pending: PendingStart? = null
     }
 }
