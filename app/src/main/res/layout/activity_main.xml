@@ -180,6 +180,15 @@
             android:layout_marginTop="20dp"
             android:text="@string/start_and_cast" />
 
+        <!-- Android 14+: pick "A single app" in the share dialog so notifications stay usable -->
+        <TextView
+            android:id="@+id/shareHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textAppearance="?android:attr/textAppearanceSmall"
+            android:visibility="gone" />
+
         <!-- Now playing in the source app (needs notification access) -->
         <LinearLayout
             android:id="@+id/nowPlayingCard"

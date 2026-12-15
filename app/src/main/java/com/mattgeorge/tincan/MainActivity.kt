@@ -41,6 +41,7 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
 
     private lateinit var startButton: Button
+    private lateinit var shareHint: TextView
     private lateinit var status: TextView
     private lateinit var setupCard: TextView
     private lateinit var appRow: View
@@ -115,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         startButton = findViewById(R.id.startButton)
+        shareHint = findViewById(R.id.shareHint)
         status = findViewById(R.id.statusText)
         setupCard = findViewById(R.id.setupCard)
         appRow = findViewById(R.id.appRow)
@@ -255,16 +257,41 @@ class MainActivity : AppCompatActivity() {
             return
         }
         pending = PendingStart(a, device, Phase.ASKING)
-        val mpm = getSystemService(MediaProjectionManager::class.java)
-        // Android 14+: ask for the whole display; the "single app" share option is about video
-        // and isn't needed for playback capture.
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-        } else {
-            mpm.createScreenCaptureIntent()
-        }
-        projectionLauncher.launch(intent)
+        projectionLauncher.launch(captureConsentIntent())
         render()
+    }
+
+    /**
+     * The screen-capture consent dialog. Sharing the ENTIRE screen turns on Android 15+'s screen
+     * share protections: other apps' notifications show "Content hidden" and can't be expanded or
+     * replied to inline while Tin Can runs. Sharing a single app doesn't, and playback capture
+     * still works because Tin Can only records the chosen app's audio (by uid) anyway.
+     *  - Android 17+: offer "a single app" first (pre-selected) and ask for its audio. Entire
+     *    screen stays available as a fallback.
+     *  - Android 14-16: let the user choose (the dialog has "A single app"); the hint under the
+     *    Start and Cast button says to pick it.
+     *  - Android 10-13: no choice; always the whole screen (no screen share protections there).
+     */
+    private fun captureConsentIntent(): Intent {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN -> {
+                Log.i(TAG, "capture consent: single app pre-selected (entire screen still offered)")
+                mpm.createScreenCaptureIntent(
+                    MediaProjectionConfig.Builder()
+                        .setSourceEnabled(MediaProjectionConfig.PROJECTION_SOURCE_APP, true)
+                        .setSourceEnabled(MediaProjectionConfig.PROJECTION_SOURCE_DISPLAY, true)
+                        .setInitiallySelectedSource(MediaProjectionConfig.PROJECTION_SOURCE_APP)
+                        .setAudioRequested(true)
+                        .build(),
+                )
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                Log.i(TAG, "capture consent: user's choice (single app or entire screen)")
+                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+            }
+            else -> mpm.createScreenCaptureIntent()
+        }
     }
 
     /** Called from the ticker: once capture runs and the chosen device is connected, start the app. */
@@ -356,6 +383,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         startButton.alpha = if (startButton.isEnabled) 1f else 0.6f
+        // Before starting (Android 14+, where the dialog offers a single app): how to keep
+        // notifications usable. Hidden while casting.
+        val showHint = !running && p == null && app != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        shareHint.visibility = if (showHint) View.VISIBLE else View.GONE
+        if (showHint) shareHint.text = getString(R.string.share_hint, app?.label)
 
         // App row
         val a = app

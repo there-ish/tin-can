@@ -309,6 +309,20 @@ everything allowed skips setup.
 | No notification access | *Playing now* says to turn it on; tapping opens setup at step 2 | |
 | Pick an app | Back on the main screen with that app in the app row | |
 
+**4b. Screen share protections (Android 15+)**
+
+Logs: `adb logcat -s TinCan.Main TinCan.Capture` shows `capture consent: single app pre-selected …`.
+
+| Step | Expected | Result |
+|------|----------|--------|
+| Main screen before starting | Hint under the button: choose "A single app" and pick <app> | |
+| **Start and Cast** | The share dialog opens on *A single app* (Android 17); pick the chosen app (e.g. Jango) | |
+| Casting with a single app shared | Music plays on the Cast device; the *Level* meter shows AUDIO | |
+| Get a message notification while casting (single app) | You can expand it and reply inline; no "Content hidden" | |
+| Same with **entire screen** shared | Notifications show "Content hidden" and can't be expanded (the old behaviour) | |
+| Single app shared, then swipe that app away in Recents | Note what happens: capture may stop (`projection stopped` in the log) | |
+| Developer options → Disable screen share protections on, entire screen shared | Notifications expand again (the user-side workaround) | |
+
 **5. Unchanged from stage 5**
 
 | Step | Expected | Result |
@@ -407,6 +421,21 @@ Check the *Details* at the bottom of the main screen first:
   is on the same Wi-Fi as the Cast devices (not a guest network with client isolation), and check for
   a VPN (next section).
 
+### Notifications show "Content hidden" / can't expand or reply while casting
+
+That's Android 15+'s **screen share protection**. Tin Can's audio capture needs a MediaProjection
+(Android's screen-capture permission), and when it covers the **entire screen** Android treats it as
+screen sharing and hides other apps' notifications: they can't be expanded or replied to inline, and
+some apps show an "app content hidden" warning.
+
+- **Fix in Tin Can:** in the "share" dialog after **Start and Cast**, choose **A single app** and pick
+  the app you're casting (Android 17 pre-selects *A single app*). Then the protections don't apply.
+  Tin Can only records that app's audio either way.
+- **If single-app sharing doesn't work on your phone** (silence on the Cast device), share the entire
+  screen and, if you want the notifications back, turn off the protections yourself: Settings →
+  System → Developer options → **Disable screen share protections**. This affects every app's
+  screen sharing, not just Tin Can.
+
 ### Tailscale (or another VPN) is on
 
 With Tailscale active, the phone's traffic can go through the tunnel, so neither Tin Can nor any other
@@ -439,6 +468,10 @@ Wi-Fi IPv4 shown as *Phone IP*.
   A drop-oldest queue (~5 s per client) keeps slow clients from piling up delay without limit.
 - **Screen-capture consent every time.** The MediaProjection token is single-use, so each Start shows
   the system dialog. Android also shows its screen-sharing indicator while capturing.
+- **Screen share protections (Android 15+).** Playback capture can only run on a MediaProjection,
+  which Android treats as screen sharing. If you share the **entire screen**, Android hides other
+  apps' notification content while Tin Can runs (no expanding, no inline replies, sometimes an "app
+  content hidden" warning). Share **a single app** (the chosen app) instead: see Troubleshooting.
 - **Wi-Fi only, plain HTTP, no auth.** Anyone on the same network can open the stream. The URL uses the
   phone's current Wi-Fi IPv4. If the IP changes mid-session, restart capture and re-cast.
   Some guest/public networks block device-to-device traffic (client isolation).
