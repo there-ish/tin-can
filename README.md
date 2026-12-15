@@ -315,8 +315,10 @@ Logs: `adb logcat -s TinCan.Main TinCan.Capture` shows `capture consent: single 
 
 | Step | Expected | Result |
 |------|----------|--------|
-| Main screen before starting | Hint under the button: choose "A single app" and pick <app> | |
-| **Start and Cast** | The share dialog opens on *A single app* (Android 17); pick the chosen app (e.g. Jango) | |
+| Main screen before starting | Hint under the button: choose "A single app" and pick <app> (first in the list) | |
+| **Start and Cast** | A brief switch to the chosen app and straight back to Tin Can (`raised <app> in Recents` in the log), then the share dialog opens on *A single app* (Android 17) | |
+| The app carousel in the share dialog | The chosen app (e.g. Jango) is the **first** card, no swiping; Tin Can itself is at the end | |
+| Chosen app not running before Start (force-stop it) | Same: it starts in the background and is the first card | |
 | Casting with a single app shared | Music plays on the Cast device; the *Level* meter shows AUDIO | |
 | Get a message notification while casting (single app) | You can expand it and reply inline; no "Content hidden" | |
 | Same with **entire screen** shared | Notifications show "Content hidden" and can't be expanded (the old behaviour) | |
@@ -430,6 +432,8 @@ some apps show an "app content hidden" warning.
 
 - **Fix in Tin Can:** in the "share" dialog after **Start and Cast**, choose **A single app** and pick
   the app you're casting (Android 17 pre-selects *A single app*). Then the protections don't apply.
+  Tin Can briefly opens the chosen app just before the dialog so it's the first card in the
+  carousel: Android has no way for an app to pre-select a task there.
   Tin Can only records that app's audio either way.
 - **If single-app sharing doesn't work on your phone** (silence on the Cast device), share the entire
   screen and, if you want the notifications back, turn off the protections yourself: Settings →

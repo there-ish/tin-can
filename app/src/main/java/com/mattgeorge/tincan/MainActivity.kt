@@ -199,6 +199,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        continueAfterRaise()
         // Back from setup or a system screen, maybe with notification access granted.
         SourceSessionWatcher.refresh()
     }
@@ -231,7 +232,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---- Start and Cast ----
 
-    private enum class Phase { ASKING, CONNECTING }
+    /**
+     * RAISING: the chosen app was just put on top of Recents and Tin Can is coming back to the
+     * front; [onResume] then shows the consent dialog. ASKING: the dialog is up. CONNECTING:
+     * capture started, waiting for the Cast session.
+     */
+    private enum class Phase { RAISING, ASKING, CONNECTING }
 
     /** A Start and Cast in progress. Process-wide so it survives the activity being recreated. */
     private data class PendingStart(
@@ -256,7 +262,52 @@ class MainActivity : AppCompatActivity() {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        pending = PendingStart(a, device, Phase.ASKING)
+        if (raiseInRecents(a)) {
+            pending = PendingStart(a, device, Phase.RAISING)
+        } else {
+            pending = PendingStart(a, device, Phase.ASKING)
+            projectionLauncher.launch(captureConsentIntent())
+        }
+        render()
+    }
+
+    /**
+     * Android 14+'s "A single app" picker lists recent tasks newest first, with the caller's own
+     * (Tin Can's) tasks moved to the end, and no API can pre-select a task (API 37's
+     * MediaProjectionConfig only chooses the source type; its requester hint is a label on the
+     * large-screen picker). So make the chosen app the newest task: start it and Tin Can again in
+     * one startActivities call (allowed because Tin Can is in the foreground), which leaves the
+     * chosen app first in the carousel. [onResume] then continues with the consent dialog.
+     * Returns false if there's nothing to do (Android 13 and older, or no launch intent).
+     */
+    private fun raiseInRecents(a: LaunchableApp): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val launch = packageManager.getLaunchIntentForPackage(a.packageName) ?: return false
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val back = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return try {
+            startActivities(arrayOf(launch, back))
+            Log.i(TAG, "start and cast: raised ${a.label} in Recents for the app picker")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "start and cast: couldn't raise ${a.label} (${e.message}); asking directly")
+            false
+        }
+    }
+
+    /** Back on top after [raiseInRecents]: show the consent dialog. */
+    private fun continueAfterRaise() {
+        val p = pending ?: return
+        if (p.phase != Phase.RAISING) return
+        if (SystemClock.elapsedRealtime() - p.sinceMs > RAISE_TIMEOUT_MS) {
+            // Came back much later (the user stayed in the other app): don't pop up the dialog now.
+            Log.w(TAG, "start and cast: back from ${p.app.label} too late; cancelled")
+            pending = null
+            render()
+            return
+        }
+        pending = p.copy(phase = Phase.ASKING, sinceMs = SystemClock.elapsedRealtime())
         projectionLauncher.launch(captureConsentIntent())
         render()
     }
@@ -297,6 +348,12 @@ class MainActivity : AppCompatActivity() {
     /** Called from the ticker: once capture runs and the chosen device is connected, start the app. */
     private fun checkPendingStart() {
         val p = pending ?: return
+        if (p.phase == Phase.RAISING && SystemClock.elapsedRealtime() - p.sinceMs > RAISE_TIMEOUT_MS) {
+            // Tin Can never came back on top (e.g. the user stayed in the other app): start over.
+            Log.w(TAG, "start and cast: didn't return from ${p.app.label}; cancelled")
+            pending = null
+            return
+        }
         if (p.phase != Phase.CONNECTING) return
         val error = CaptureState.lastError
         when {
@@ -366,7 +423,7 @@ class MainActivity : AppCompatActivity() {
                 startButton.setBackgroundResource(R.drawable.bg_big_button_stop)
                 startButton.isEnabled = true
             }
-            p?.phase == Phase.ASKING -> {
+            p?.phase == Phase.ASKING || p?.phase == Phase.RAISING -> {
                 startButton.setText(R.string.starting)
                 startButton.setBackgroundResource(R.drawable.bg_big_button)
                 startButton.isEnabled = false
@@ -566,6 +623,8 @@ class MainActivity : AppCompatActivity() {
         const val TAG = "TinCan.Main"
         /** Give up on the Cast connection after this long (device off, wrong Wi-Fi). */
         const val CONNECT_TIMEOUT_MS = 25_000L
+        /** Give up waiting to come back on top after raising the chosen app in Recents. */
+        const val RAISE_TIMEOUT_MS = 10_000L
         private var pending: PendingStart? = null
     }
 }
