@@ -468,7 +468,10 @@ Wi-Fi IPv4 shown as *Phone IP*.
 - **Latency.** With the custom receiver, pause is immediate and play restarts at the live edge.
   While playing, the receiver's browser media pipeline decides how much it buffers; CAF has no
   setting for that on a progressive stream, so the receiver plays at 1.08x while more than 1.6 s is
-  buffered to pull it back towards ~1 s. With the Default Media Receiver expect a few seconds.
+  buffered to pull it back towards ~1 s. With the Default Media Receiver expect around **20 s**,
+  both at the start and when pausing: it waits for a large buffer before it plays, then stays that
+  far behind, and a pause from the phone only takes effect once the buffer has played out. Register
+  the custom receiver (see `receiver/README.md`) to fix this.
   A drop-oldest queue (~5 s per client) keeps slow clients from piling up delay without limit.
 - **Screen-capture consent every time.** The MediaProjection token is single-use, so each Start shows
   the system dialog. Android also shows its screen-sharing indicator while capturing.
