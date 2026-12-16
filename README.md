@@ -16,7 +16,7 @@ chosen app's media session ──► SourceSessionWatcher (notification access)
 
 Requires Android 10+ (minSdk 29); targets Android 17 (API 37).
 
-"Tin Can" is the app's display name. The repo, package (`com.mattgeorge.tincan`) and log tags
+"Tin Can" is the app's display name. The repo, package (`com.thereish.tincan`) and log tags
 (`TinCan.*`) keep the name TinCan.
 
 ## Prerequisites (already set up on this PC)
@@ -257,7 +257,7 @@ Logs: `adb logcat -s TinCan.Main TinCan.Cast TinCan.Source`. Start and Cast logs
 `start and cast: …` lines; the pickers log `app picked:` and `Cast device chosen:`.
 
 To see setup from scratch, clear Tin Can's data (this also forgets notification access and the
-chosen app and device): `adb shell pm clear com.mattgeorge.tincan`. A phone that already has
+chosen app and device): `adb shell pm clear com.thereish.tincan`. A phone that already has
 everything allowed skips setup.
 
 **1. First-run setup**

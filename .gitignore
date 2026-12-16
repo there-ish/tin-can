@@ -8,3 +8,6 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Personal prompt notes: kept locally, never committed
+_Prompts/

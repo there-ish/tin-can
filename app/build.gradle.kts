@@ -9,11 +9,11 @@ val castReceiverAppId: String =
         ?: "CC1AD845"
 
 android {
-    namespace = "com.mattgeorge.tincan"
+    namespace = "com.thereish.tincan"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.mattgeorge.tincan"
+        applicationId = "com.thereish.tincan"
         minSdk = 29
         targetSdk = 37
         versionCode = 1

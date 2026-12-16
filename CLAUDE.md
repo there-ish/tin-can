@@ -14,3 +14,8 @@
 - Hold off only for a genuine concern, for example a merge conflict that needs a judgement call or
   a flaky test. Then don't merge, and say what the concern is. Don't hold off just to be cautious:
   the usual risk that a phone test might still find something is not a reason.
+
+## Prompts
+
+- Save prompts to `_Prompts/` as asked, but never commit them: the folder is personal and is
+  git-ignored. Commit only the work.
