@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicLong
  * Tiny HTTP server for the live stream.
  *
  *  GET /live.aac  endless chunked `audio/aac` (ADTS) response, no Content-Length.
+ *  GET /live.m3u8 live HLS playlist of 1 s packed-AAC segments (see [HlsSegmenter]), and
+ *  GET /segN.aac  its segments. Used with the Default Media Receiver, which plays it close to live.
  *  GET /art.jpg   current album art of the source app (JPEG, at most 400 px), or 404.
  *                 Callers add ?v=<hash> so each picture gets its own URL; the query is ignored.
  *  GET /status    JSON snapshot for debugging (built by [statusJson]).
@@ -33,9 +35,13 @@ class StreamServer(
 
     fun clientsSnapshot(): List<ClientStream> = clients.toList()
 
+    val hls = HlsSegmenter()
+    val hlsSegmentsServed = AtomicLong()
+
     /** Called from the encoder thread with one complete ADTS frame. */
     fun broadcast(frame: ByteArray) {
         for (c in clients) c.offer(frame)
+        hls.add(frame)
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -43,15 +49,32 @@ class StreamServer(
         Log.d(TAG, "${session.method} $path from ${session.remoteIpAddress}")
         return when (path) {
             "/live.aac" -> liveResponse(session)
+            "/live.m3u8" -> playlistResponse()
             "/art.jpg" -> artResponse()
             "/status" -> newFixedLengthResponse(Response.Status.OK, "application/json", statusJson())
                 .withCommonHeaders()
             "/" -> newFixedLengthResponse(
                 Response.Status.OK, "text/plain",
-                "Tin Can\n\n/live.aac  live AAC (ADTS) stream\n/art.jpg   album art\n/status    JSON status\n",
+                "Tin Can\n\n/live.aac  live AAC (ADTS) stream\n/live.m3u8 live HLS (packed AAC)\n/art.jpg   album art\n/status    JSON status\n",
             )
-            else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found\n")
+            else -> HlsSegmenter.parseSegmentName(path.removePrefix("/"))?.let(::segmentResponse)
+                ?: newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found\n")
         }
+    }
+
+    private fun playlistResponse(): Response {
+        val text = hls.playlist()
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "No segments yet\n")
+                .withCommonHeaders()
+        return newFixedLengthResponse(Response.Status.OK, "application/vnd.apple.mpegurl", text).withCommonHeaders()
+    }
+
+    private fun segmentResponse(sequence: Long): Response {
+        val bytes = hls.segment(sequence)
+            ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Gone\n").withCommonHeaders()
+        hlsSegmentsServed.incrementAndGet()
+        return newFixedLengthResponse(Response.Status.OK, "audio/aac", bytes.inputStream(), bytes.size.toLong())
+            .withCommonHeaders()
     }
 
     private fun liveResponse(session: IHTTPSession): Response {

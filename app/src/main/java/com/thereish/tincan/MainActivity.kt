@@ -42,6 +42,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var startButton: Button
     private lateinit var shareHint: TextView
+    private lateinit var failText: TextView
+    private lateinit var cancelButton: Button
     private lateinit var status: TextView
     private lateinit var setupCard: TextView
     private lateinit var appRow: View
@@ -117,6 +119,9 @@ class MainActivity : AppCompatActivity() {
 
         startButton = findViewById(R.id.startButton)
         shareHint = findViewById(R.id.shareHint)
+        failText = findViewById(R.id.failText)
+        cancelButton = findViewById(R.id.cancelButton)
+        cancelButton.setOnClickListener { stopAll() }
         status = findViewById(R.id.statusText)
         setupCard = findViewById(R.id.setupCard)
         appRow = findViewById(R.id.appRow)
@@ -145,12 +150,21 @@ class MainActivity : AppCompatActivity() {
         devicePicker = CastDevicePicker(this) { device ->
             Log.i(TAG, "Cast device chosen: ${device.name} [${device.routeId}]")
             // Already casting: move to the new device now (the stream reloads on the new session).
-            if (CaptureState.isRunning && pending == null) CastController.castTo(device)
+            // After a failed connection: try the newly chosen device straight away.
+            val p = pending
+            if (CaptureState.isRunning && p?.phase == Phase.FAILED) retryConnect(p.copy(device = device))
+            else if (CaptureState.isRunning && p == null) CastController.castTo(device)
             render()
         }
         findViewById<View>(R.id.deviceRow).setOnClickListener { devicePicker.show() }
         startButton.setOnClickListener {
-            if (CaptureState.isRunning || pending?.phase == Phase.CONNECTING) stopAll() else startAndCast()
+            val p = pending
+            when {
+                p?.phase == Phase.FAILED && CaptureState.isRunning -> retryConnect(p)
+                p?.phase == Phase.FAILED -> { pending = null; startAndCast() }
+                CaptureState.isRunning || p?.phase == Phase.CONNECTING -> stopAll()
+                else -> startAndCast()
+            }
         }
         setupCard.setOnClickListener {
             startActivity(SetupActivity.intent(this, SetupActivity.firstMissingStep(this)))
@@ -235,9 +249,11 @@ class MainActivity : AppCompatActivity() {
     /**
      * RAISING: the chosen app was just put on top of Recents and Tin Can is coming back to the
      * front; [onResume] then shows the consent dialog. ASKING: the dialog is up. CONNECTING:
-     * capture started, waiting for the Cast session.
+     * capture started, waiting for the Cast session and the receiver to accept the stream
+     * ([attempt] 1, then one automatic retry). FAILED: both attempts failed; capture keeps running
+     * for a while so Try again doesn't need the consent dialog again.
      */
-    private enum class Phase { RAISING, ASKING, CONNECTING }
+    private enum class Phase { RAISING, ASKING, CONNECTING, FAILED }
 
     /** A Start and Cast in progress. Process-wide so it survives the activity being recreated. */
     private data class PendingStart(
@@ -245,6 +261,9 @@ class MainActivity : AppCompatActivity() {
         val device: AppSettings.CastDevice,
         val phase: Phase,
         val sinceMs: Long = SystemClock.elapsedRealtime(),
+        val attempt: Int = 1,
+        /** elapsedRealtime when this attempt's Cast session connected (0 = not yet). */
+        val connectedAtMs: Long = 0L,
     )
 
     private fun startAndCast() {
@@ -354,8 +373,35 @@ class MainActivity : AppCompatActivity() {
             pending = null
             return
         }
+        if (p.phase == Phase.FAILED) {
+            if (!CaptureState.isRunning) {
+                pending = null // stopped elsewhere (notification, or the source app went away)
+            } else if (CastController.isConnectedTo(p.device) && CastController.lastLoadOkAtMs > p.sinceMs) {
+                // A slow connection got there after all.
+                Log.i(TAG, "start and cast: ${p.device.name} connected late; casting")
+                pending = null
+                startSourceApp(p.app)
+            } else if (SystemClock.elapsedRealtime() - p.sinceMs > FAILED_HOLD_MS) {
+                Log.i(TAG, "start and cast: no retry after a failed connection; stopping capture")
+                stopAll()
+            }
+            return
+        }
         if (p.phase != Phase.CONNECTING) return
         val error = CaptureState.lastError
+        val now = SystemClock.elapsedRealtime()
+        val connected = CaptureState.isRunning && CastController.isConnectedTo(p.device)
+        if (connected && p.connectedAtMs == 0L) {
+            pending = p.copy(connectedAtMs = now)
+            return
+        }
+        val failure = when {
+            CastController.lastStartFailedAtMs > p.sinceMs -> "the session didn't start"
+            CastController.lastLoadFailedAtMs > p.sinceMs -> "the speaker couldn't play the stream"
+            !connected && now - p.sinceMs > CONNECT_ATTEMPT_MS -> "no connection after ${CONNECT_ATTEMPT_MS / 1000} s"
+            connected && now - p.connectedAtMs > LOAD_TIMEOUT_MS -> "no answer to LOAD after ${LOAD_TIMEOUT_MS / 1000} s"
+            else -> null
+        }
         when {
             !CaptureState.isRunning && error != null -> {
                 Log.w(TAG, "start and cast: capture failed: $error")
@@ -363,18 +409,30 @@ class MainActivity : AppCompatActivity() {
                 CastController.cancelPendingCast()
                 toast(error)
             }
-            CaptureState.isRunning && CastController.isConnectedTo(p.device) -> {
+            connected && CastController.lastLoadOkAtMs > p.sinceMs -> {
+                Log.i(TAG, "start and cast: ${p.device.name} is playing the stream (attempt ${p.attempt})")
                 pending = null
                 startSourceApp(p.app)
             }
-            CastController.lastStartFailedAtMs > p.sinceMs ||
-                SystemClock.elapsedRealtime() - p.sinceMs > CONNECT_TIMEOUT_MS -> {
-                Log.w(TAG, "start and cast: couldn't connect to ${p.device.name}")
-                pending = null
+            failure != null && p.attempt == 1 -> {
+                Log.w(TAG, "start and cast: ${p.device.name}: $failure; retrying once")
+                pending = p.copy(attempt = 2, sinceMs = now, connectedAtMs = 0L)
+                CastController.retryCast(p.device)
+            }
+            failure != null -> {
+                Log.w(TAG, "start and cast: ${p.device.name}: $failure again; giving up")
+                pending = p.copy(phase = Phase.FAILED, sinceMs = now)
                 CastController.cancelPendingCast()
-                toast(getString(R.string.cast_failed, p.device.name))
             }
         }
+    }
+
+    /** Try again after a failed connection, with capture still running (no consent dialog). */
+    private fun retryConnect(p: PendingStart) {
+        Log.i(TAG, "start and cast: trying ${p.device.name} again")
+        pending = p.copy(phase = Phase.CONNECTING, attempt = 1, sinceMs = SystemClock.elapsedRealtime(), connectedAtMs = 0L)
+        CastController.retryCast(p.device)
+        render()
     }
 
     /** Play in the source app if it has a media session; otherwise open it so the user can start it. */
@@ -419,8 +477,15 @@ class MainActivity : AppCompatActivity() {
         // Big button
         when {
             p?.phase == Phase.CONNECTING -> {
-                startButton.text = getString(R.string.connecting_to, p.device.name)
+                startButton.text = getString(
+                    if (p.attempt == 1) R.string.connecting_to else R.string.retrying_to, p.device.name,
+                )
                 startButton.setBackgroundResource(R.drawable.bg_big_button_stop)
+                startButton.isEnabled = true
+            }
+            p?.phase == Phase.FAILED -> {
+                startButton.setText(R.string.try_again)
+                startButton.setBackgroundResource(R.drawable.bg_big_button)
                 startButton.isEnabled = true
             }
             p?.phase == Phase.ASKING || p?.phase == Phase.RAISING -> {
@@ -440,12 +505,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         startButton.alpha = if (startButton.isEnabled) 1f else 0.6f
-        // Before starting (Android 14+, where the dialog offers a single app): how to keep
-        // notifications usable. Hidden while casting.
-        val showHint = !running && p == null && app != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val failed = p?.phase == Phase.FAILED
+        failText.visibility = if (failed) View.VISIBLE else View.GONE
+        cancelButton.visibility = if (failed) View.VISIBLE else View.GONE
+        if (failed) failText.text = getString(R.string.cast_failed, p!!.device.name)
+        // Before the consent dialog (Android 14+, where it offers a single app): one line on what
+        // to pick there. Hidden while casting.
+        val showHint = app != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            ((!running && p == null) || p?.phase == Phase.RAISING || p?.phase == Phase.ASKING)
         shareHint.visibility = if (showHint) View.VISIBLE else View.GONE
-        if (showHint) shareHint.text = getString(R.string.share_hint, app?.label)
+        if (showHint) {
+            shareHint.text = getString(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN) R.string.share_hint_app_preselected
+                else R.string.share_hint_choose_app,
+                app?.label,
+            )
+        }
 
         // App row
         val a = app
@@ -467,6 +542,7 @@ class MainActivity : AppCompatActivity() {
         deviceSub.text = when {
             device == null -> ""
             p?.phase == Phase.CONNECTING -> getString(R.string.device_connecting)
+            p?.phase == Phase.FAILED -> getString(R.string.device_failed)
             connectedHere -> getString(R.string.device_connected)
             CastController.isConnected ->
                 getString(R.string.device_other_connected, CastController.connectedDeviceName ?: "?")
@@ -518,7 +594,12 @@ class MainActivity : AppCompatActivity() {
         status.text = buildString {
             appendLine("State:    " + if (running) "CAPTURING ${s.appLabel}" else "idle")
             appendLine("Phone IP: ${ip ?: "no Wi-Fi"}")
-            appendLine("Stream:   " + (ip?.let { "http://$it:${CaptureService.PORT}/live.aac" } ?: "-"))
+            val path = if (CastController.streamMode == CastController.StreamMode.HLS) "live.m3u8" else "live.aac"
+            appendLine("Stream:   " + (ip?.let { "http://$it:${CaptureService.PORT}/$path" } ?: "-") +
+                (CastController.streamMode?.let { " (${it.label})" } ?: ""))
+            CastController.delaySeconds?.let {
+                appendLine(String.format(Locale.US, "Delay:    %.1f s behind the phone", it))
+            }
             appendLine("Clients:  ${server?.clientCount ?: 0}")
             appendLine("Served:   ${humanBytes(server?.totalBytesServed ?: 0)}")
             if (running) {
@@ -621,8 +702,12 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val TAG = "TinCan.Main"
-        /** Give up on the Cast connection after this long (device off, wrong Wi-Fi). */
-        const val CONNECT_TIMEOUT_MS = 25_000L
+        /** One connection attempt: session connected within this (device off, wrong Wi-Fi)... */
+        const val CONNECT_ATTEMPT_MS = 10_000L
+        /** ...and the receiver accepted the stream within this after connecting. */
+        const val LOAD_TIMEOUT_MS = 10_000L
+        /** After a failed connection, keep capture this long for Try again, then stop. */
+        const val FAILED_HOLD_MS = 120_000L
         /** Give up waiting to come back on top after raising the chosen app in Recents. */
         const val RAISE_TIMEOUT_MS = 10_000L
         private var pending: PendingStart? = null

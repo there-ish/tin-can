@@ -293,7 +293,7 @@ everything allowed skips setup.
 | Chosen app paused (session still there) → **Start and Cast** | Casts, then the app starts playing by itself | |
 | Chosen app not running at all (force-stop it first) → **Start and Cast** | Casts, then the app opens ("… has nothing playing: opening it") | |
 | Decline the capture dialog | "Screen capture wasn't allowed…", button back to **Start and Cast** | |
-| Chosen device off / unplugged → **Start and Cast** | After up to ~25 s: "Couldn't connect to X…"; capture keeps running (button **Stop**); pick another device in *Cast to* and it switches | |
+| Chosen device off / unplugged → **Start and Cast** | See table 6: two attempts, then **Try again** | |
 | While casting, choose another device in *Cast to* | The cast moves to the new device | |
 | **Stop** | Capture stops, the Cast device stops (receiver closes), notification gone | |
 | Stop from the notification | Same, and the app's button is back to **Start and Cast** | |
@@ -315,7 +315,7 @@ Logs: `adb logcat -s TinCan.Main TinCan.Capture` shows `capture consent: single 
 
 | Step | Expected | Result |
 |------|----------|--------|
-| Main screen before starting | Hint under the button: choose "A single app" and pick <app> (first in the list) | |
+| Main screen before starting | One line under the button: "Next, Android asks to share an app: tap <app>, first in the list." (Android 14–16: choose "A single app", then <app>) | |
 | **Start and Cast** | A brief switch to the chosen app and straight back to Tin Can (`raised <app> in Recents` in the log), then the share dialog opens on *A single app* (Android 17) | |
 | The app carousel in the share dialog | The chosen app (e.g. Jango) is the **first** card, no swiping; Tin Can itself is at the end | |
 | Chosen app not running before Start (force-stop it) | Same: it starts in the background and is the first card | |
@@ -324,6 +324,26 @@ Logs: `adb logcat -s TinCan.Main TinCan.Capture` shows `capture consent: single 
 | Same with **entire screen** shared | Notifications show "Content hidden" and can't be expanded (the old behaviour) | |
 | Single app shared, then swipe that app away in Recents | Note what happens: capture may stop (`projection stopped` in the log) | |
 | Developer options → Disable screen share protections on, entire screen shared | Notifications expand again (the user-side workaround) | |
+
+**6. Delay, connecting and the share step (stage 7)**
+
+Logs: `adb logcat -s TinCan.Main TinCan.Cast TinCan.Server`. With the Default Media Receiver Tin
+Can now sends live HLS (1 s segments, `/live.m3u8`) instead of the endless `/live.aac`; the status
+details show *Stream: …/live.m3u8 (HLS, 1 s segments)* and, once playing, *Delay: N s behind the
+phone*. The log prints `delay … s` every 10 s.
+
+| Step | Expected | Result |
+|------|----------|--------|
+| **Start and Cast** to a speaker | Sound starts within a few seconds of *Connecting…* ending (was ~20 s). Note the *Delay* figure after a minute | |
+| Pause in Jango's notification while casting | The speaker goes quiet after about the *Delay* figure (was ~20 s) | |
+| Same on a TV / Chromecast | Same | |
+| Log shows `HLS didn't work on this receiver … falling back` | Then it plays the plain stream as before (~20 s delay): tell me which device | |
+| Chosen device unplugged → **Start and Cast** | Button *Connecting to X…* for ~10 s, then *Trying X again…* for ~10 s, then **Try again** with "Couldn't connect to X (tried twice)…" and a **Cancel** link | |
+| Plug it back in, wait for it to boot, **Try again** | Connects with no share dialog (capture kept running); casting starts | |
+| In the failed state, pick another device in *Cast to* | Tries that device straight away | |
+| Leave the failed state alone for 2 min | Capture stops by itself (button back to **Start and Cast**) | |
+| **Cancel** in the failed state | Capture stops, back to **Start and Cast** | |
+| The hint line while *Starting…* | Stays visible until the share dialog covers it | |
 
 **5. Unchanged from stage 5**
 
@@ -468,10 +488,12 @@ Wi-Fi IPv4 shown as *Phone IP*.
 - **Latency.** With the custom receiver, pause is immediate and play restarts at the live edge.
   While playing, the receiver's browser media pipeline decides how much it buffers; CAF has no
   setting for that on a progressive stream, so the receiver plays at 1.08x while more than 1.6 s is
-  buffered to pull it back towards ~1 s. With the Default Media Receiver expect around **20 s**,
-  both at the start and when pausing: it waits for a large buffer before it plays, then stays that
-  far behind, and a pause from the phone only takes effect once the buffer has played out. Register
-  the custom receiver (see `receiver/README.md`) to fix this.
+  buffered to pull it back towards ~1 s. Given the plain `/live.aac` stream, the Default Media
+  Receiver waits for a large buffer (~20 s) before it plays and stays that far behind, so with it
+  Tin Can sends live HLS instead (1 s packed-AAC segments, `/live.m3u8`): live HLS players start
+  about three segments from the newest, so expect roughly 3–5 s, and a pause takes that long to
+  reach the speaker. If a receiver can't play the HLS, Tin Can falls back to `/live.aac` (~20 s).
+  The status details show the measured delay.
   A drop-oldest queue (~5 s per client) keeps slow clients from piling up delay without limit.
 - **Screen-capture consent every time.** The MediaProjection token is single-use, so each Start shows
   the system dialog. Android also shows its screen-sharing indicator while capturing.

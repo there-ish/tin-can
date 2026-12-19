@@ -21,14 +21,19 @@
     <string name="starting">Starting…</string>
     <string name="connecting_to">Connecting to %1$s…</string>
     <string name="status_details">Details</string>
-    <string name="share_hint">When Android asks what to share, choose \"A single app\" and pick %1$s (first in the list). Sharing the entire screen makes Android hide other notifications (no expanding or replying) while Tin Can runs.</string>
+    <string name="share_hint_app_preselected">Next, Android asks to share an app: tap %1$s, first in the list.</string>
+    <string name="share_hint_choose_app">Next, Android asks what to share: choose \"A single app\", then %1$s.</string>
     <string name="setup_incomplete">Setup isn\'t finished: %1$s. Tap to finish.</string>
     <string name="setup_missing_notifications">notifications are off</string>
     <string name="setup_missing_access">notification access is off</string>
     <string name="setup_missing_network">local network access is off</string>
     <string name="mic_needed">Tin Can needs the audio-recording permission to capture the app\'s sound. It only records the app you choose, never the microphone.</string>
     <string name="capture_denied">Screen capture wasn\'t allowed, so Tin Can can\'t hear the app</string>
-    <string name="cast_failed">Couldn\'t connect to %1$s. Check it\'s on and on the same Wi-Fi, or choose another device.</string>
+    <string name="cast_failed">Couldn\'t connect to %1$s (tried twice). Check it\'s on and on the same Wi-Fi, or choose another device.</string>
+    <string name="retrying_to">Trying %1$s again…</string>
+    <string name="try_again">Try again</string>
+    <string name="cancel">Cancel</string>
+    <string name="device_failed">Couldn\'t connect</string>
     <string name="opening_source">%1$s has nothing playing: opening it. Start a song there.</string>
     <string name="app_missing">%1$s isn\'t installed any more</string>
 

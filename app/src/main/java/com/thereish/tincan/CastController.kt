@@ -3,12 +3,15 @@ package com.thereish.tincan
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.CastStatusCodes
+import com.google.android.gms.cast.HlsSegmentFormat
 import com.google.android.gms.cast.MediaError
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
@@ -28,8 +31,11 @@ import kotlin.math.roundToInt
  * App-wide Cast glue. Lists the Cast devices MediaRouter discovers ([devices]) and starts a session
  * on the chosen one ([castTo]) by selecting its route, which the Cast SDK turns into a CastSession;
  * [endSession] stops it. When a Cast session starts (or resumes) while capture is running, or when
- * capture starts while a session is connected, it loads http://<phone-ip>:8080/live.aac on the
- * receiver as a LIVE audio/aac stream. Every step, including MediaRouter discovery (routes
+ * capture starts while a session is connected, it loads the stream on the receiver: with Tin Can's
+ * own receiver the plain http://<phone-ip>:8080/live.aac (LIVE audio/aac), which that receiver
+ * keeps close to live itself; with Google's Default Media Receiver the live HLS playlist
+ * /live.m3u8, which it plays a few seconds behind instead of ~20 s (falling back to /live.aac if
+ * HLS fails). It also measures the receiver's delay ([delaySeconds]). Every step, including MediaRouter discovery (routes
  * added/removed/selected), is logged under the tag "TinCan.Cast":
  *
  *   adb logcat -s TinCan.Cast
@@ -147,6 +153,21 @@ object CastController {
     @Volatile var lastStartFailedAtMs = 0L
         private set
 
+    /** elapsedRealtime of the last LOAD the receiver accepted / finally refused (0 = none). */
+    @Volatile var lastLoadOkAtMs = 0L
+        private set
+    @Volatile var lastLoadFailedAtMs = 0L
+        private set
+
+    /** The stream the receiver was last asked to play (for the status details). */
+    @Volatile var streamMode: StreamMode? = null
+        private set
+
+    enum class StreamMode(val label: String) { HLS("HLS, 1 s segments"), PLAIN("plain AAC stream") }
+
+    /** HLS failed on this receiver during this capture (keyed by its start time): use the plain stream. */
+    private var hlsFailedForCapture = 0L
+
     /** Waiting for this device to show up in discovery before selecting it. */
     private var pendingCast: AppSettings.CastDevice? = null
 
@@ -187,6 +208,29 @@ object CastController {
             sm.endCurrentSession(true)
         }
     }
+
+    /**
+     * Second attempt after a connection that hung or failed: drop whatever session is half-open,
+     * look for the device afresh (active scan) and connect again. Main thread.
+     */
+    fun retryCast(device: AppSettings.CastDevice) {
+        log("retrying ${device.name}")
+        pendingCast = null
+        val sm = castContext?.sessionManager
+        val current = sm?.currentCastSession
+        if (current != null && !isConnectedTo(device)) {
+            log("ending the half-open session first")
+            sm.endCurrentSession(true)
+        }
+        if (isConnectedTo(device)) {
+            loadIfReady("retry")
+            return
+        }
+        rescan()
+        main.postDelayed({ castTo(device) }, RETRY_GAP_MS)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
 
     private fun findRoute(device: AppSettings.CastDevice): MediaRouter.RouteInfo? {
         val router = mediaRouter ?: return null
@@ -262,6 +306,7 @@ object CastController {
             ReceiverLink.detach()
             detachMediaCallback()
             unwatchVolume()
+            streamMode = null
             CaptureState.castStatus = "not connected"
         }
         override fun onSessionResuming(session: CastSession, sessionId: String) = log("session resuming")
@@ -287,7 +332,14 @@ object CastController {
             log("$trigger: Cast connected; start capture to send the stream")
             return
         }
-        val url = NetUtils.streamUrl(appContext, capture.port)
+        if (hlsFailedForCapture != 0L && hlsFailedForCapture != capture.startedAtMs) hlsFailedForCapture = 0L
+        val mode = if (BuildConfig.CAST_RECEIVER_APP_ID == DEFAULT_MEDIA_RECEIVER && hlsFailedForCapture == 0L) {
+            StreamMode.HLS
+        } else {
+            StreamMode.PLAIN
+        }
+        val plainUrl = NetUtils.streamUrl(appContext, capture.port)
+        val url = if (mode == StreamMode.HLS) plainUrl?.replace("/live.aac", "/live.m3u8") else plainUrl
         if (url == null) {
             logError("$trigger: phone has no Wi-Fi IPv4 address; cannot build stream URL")
             return
@@ -311,32 +363,113 @@ object CastController {
                 ReceiverLink.artUrl(appContext, np)?.let { addImage(WebImage(Uri.parse(it))) }
             }
         }
+        val contentType = if (mode == StreamMode.HLS) "application/x-mpegurl" else "audio/aac"
         val mediaInfo = MediaInfo.Builder(url)
             .setContentUrl(url)
-            .setContentType("audio/aac")
+            .setContentType(contentType)
             .setStreamType(MediaInfo.STREAM_TYPE_LIVE)
             .setMetadata(metadata)
             .setCustomData(JSONObject().put("appLabel", capture.appLabel))
+            .apply { if (mode == StreamMode.HLS) setHlsSegmentFormat(HlsSegmentFormat.AAC) }
             .build()
         val request = MediaLoadRequestData.Builder()
             .setMediaInfo(mediaInfo)
             .setAutoplay(true)
             .build()
 
-        log("LOAD ($trigger) -> ${deviceName(castSession)}: url=$url type=audio/aac LIVE title=\"$title\"")
+        log("LOAD ($trigger) -> ${deviceName(castSession)}: url=$url type=$contentType LIVE title=\"$title\"")
+        streamMode = mode
+        loadedAtMs = SystemClock.elapsedRealtime()
+        delay.reset()
         client.load(request).setResultCallback { result ->
             val status = result.status
             if (status.isSuccess) {
                 log("LOAD OK: ${statusName(status.statusCode)}")
+                lastLoadOkAtMs = SystemClock.elapsedRealtime()
                 ReceiverLink.sync(force = true)
+                startDelayMonitor()
             } else {
                 logError(
                     "LOAD FAILED: ${statusName(status.statusCode)} " +
                         "message=${status.statusMessage} customData=${result.customData}",
                 )
+                if (!fallBackFromHls("LOAD failed")) {
+                    lastLoadFailedAtMs = SystemClock.elapsedRealtime()
+                    notifyVolumeListeners() // lets a waiting Start and Cast notice
+                }
             }
         }
     }
+
+    /**
+     * If the receiver was given HLS and it failed, load the plain stream instead (once per capture).
+     * Returns true if it did.
+     */
+    private fun fallBackFromHls(why: String): Boolean {
+        val capture = CaptureState.session ?: return false
+        if (streamMode != StreamMode.HLS) return false
+        logError("HLS didn't work on this receiver ($why); falling back to the plain stream")
+        hlsFailedForCapture = capture.startedAtMs
+        main.post { loadIfReady("HLS fallback") }
+        return true
+    }
+
+    // ---- receiver delay ----
+
+    /** elapsedRealtime of the last LOAD sent. */
+    private var loadedAtMs = 0L
+
+    /** How far behind the phone the receiver plays, measured from its reported position. */
+    private val delay = DelayTracker()
+
+    /** The receiver's delay in seconds (smoothed), or null if not measured yet. */
+    val delaySeconds: Double? get() = delay.smoothed
+
+    private val delayTick = object : Runnable {
+        override fun run() {
+            val client = mediaCallbackClient ?: return
+            measureDelay(client)
+            main.postDelayed(this, DELAY_SAMPLE_MS)
+        }
+    }
+
+    private fun startDelayMonitor() {
+        main.removeCallbacks(delayTick)
+        main.postDelayed(delayTick, DELAY_SAMPLE_MS)
+    }
+
+    /**
+     * Delay = the newest audio the phone has put into the receiver's stream minus the receiver's
+     * position in that stream. HLS: segments carry ID3 timestamps from the segmenter's start, so
+     * the position is in the same media time as [HlsSegmenter.producedSeconds]. Plain stream:
+     * the position counts from the client's first byte, and [ClientStream.framesInStream] counts
+     * what has gone into that client's stream (the newest client is the receiver's).
+     */
+    private fun measureDelay(client: RemoteMediaClient) {
+        val status = client.mediaStatus ?: return
+        if (status.playerState != MediaStatus.PLAYER_STATE_PLAYING) return
+        val server = CaptureState.server ?: return
+        val position = client.approximateStreamPosition / 1000.0
+        val edge = when (streamMode) {
+            StreamMode.HLS -> server.hls.producedSeconds
+            StreamMode.PLAIN -> server.clientsSnapshot().maxByOrNull { it.id }
+                ?.framesInStream?.get()?.times(FRAME_SECONDS) ?: return
+            null -> return
+        }
+        val range = status.liveSeekableRange
+        val sample = delay.add(edge - position)
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDelayLogMs >= DELAY_LOG_MS) {
+            lastDelayLogMs = now
+            log(String.format(java.util.Locale.US,
+                "delay %.1f s (smoothed %.1f s) [%s] edge=%.2f position=%.2f seekable=%s..%s since LOAD %d s",
+                sample, delay.smoothed ?: sample, streamMode?.label, edge, position,
+                range?.startTime?.let { it / 1000.0 }, range?.endTime?.let { it / 1000.0 },
+                (now - loadedAtMs) / 1000))
+        }
+    }
+
+    private var lastDelayLogMs = 0L
 
     private val mediaCallback = object : RemoteMediaClient.Callback() {
         private var last = ""
@@ -347,6 +480,10 @@ object CastController {
                 last = line
                 if (s.playerState == MediaStatus.PLAYER_STATE_IDLE && s.idleReason == MediaStatus.IDLE_REASON_ERROR) {
                     logError("receiver: $line")
+                    if (!fallBackFromHls("receiver error")) {
+                        lastLoadFailedAtMs = SystemClock.elapsedRealtime()
+                        notifyVolumeListeners()
+                    }
                 } else {
                     log("receiver: $line")
                 }
@@ -371,6 +508,8 @@ object CastController {
     private fun detachMediaCallback() {
         mediaCallbackClient?.unregisterCallback(mediaCallback)
         mediaCallbackClient = null
+        main.removeCallbacks(delayTick)
+        delay.reset()
     }
 
     // ---- receiver volume ----
@@ -462,6 +601,12 @@ object CastController {
 
     /** 20 steps of 5%. */
     const val VOLUME_STEPS = 20
+
+    const val DEFAULT_MEDIA_RECEIVER = "CC1AD845"
+    private const val FRAME_SECONDS = 1024.0 / 48_000
+    private const val DELAY_SAMPLE_MS = 2_000L
+    private const val DELAY_LOG_MS = 10_000L
+    private const val RETRY_GAP_MS = 600L
 
     private fun deviceName(s: CastSession): String = s.castDevice?.friendlyName ?: "?"
 

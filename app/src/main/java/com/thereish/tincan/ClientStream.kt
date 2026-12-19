@@ -29,6 +29,8 @@ class ClientStream(
     val connectedAtMs: Long = System.currentTimeMillis()
     val bytesSent = AtomicLong()
     val framesDropped = AtomicLong()
+    /** Frames put into this client's stream (offered minus dropped): its live edge, in frames. */
+    val framesInStream = AtomicLong()
     val queuedFrames: Int get() = queue.size
     val isClosed: Boolean get() = closed
 
@@ -36,8 +38,12 @@ class ClientStream(
     fun offer(frame: ByteArray) {
         if (closed) return
         while (!queue.offer(frame)) {
-            if (queue.poll() != null) framesDropped.incrementAndGet()
+            if (queue.poll() != null) {
+                framesDropped.incrementAndGet()
+                framesInStream.decrementAndGet()
+            }
         }
+        framesInStream.incrementAndGet()
     }
 
     override fun read(): Int {

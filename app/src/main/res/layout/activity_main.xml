@@ -180,7 +180,26 @@
             android:layout_marginTop="20dp"
             android:text="@string/start_and_cast" />
 
-        <!-- Android 14+: pick "A single app" in the share dialog so notifications stay usable -->
+        <!-- Shown when both connection attempts failed; capture keeps running for Try again -->
+        <TextView
+            android:id="@+id/failText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textAppearance="?android:attr/textAppearanceSmall"
+            android:textColor="@color/tin_stop"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/cancelButton"
+            style="?android:attr/borderlessButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:text="@string/cancel"
+            android:visibility="gone" />
+
+        <!-- Android 14+: one line on what to pick in the share dialog -->
         <TextView
             android:id="@+id/shareHint"
             android:layout_width="match_parent"

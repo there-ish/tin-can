@@ -14,6 +14,7 @@ class ClientStreamTest {
         val c = ClientStream(1, "test", capacityFrames = 3)
         for (i in 1..5) c.offer(frame(i))
         assertEquals(2, c.framesDropped.get())
+        assertEquals(3, c.framesInStream.get())
         assertEquals(3, c.queuedFrames)
 
         val buf = ByteArray(100)
