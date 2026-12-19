@@ -19,3 +19,18 @@
 
 - Save prompts to `_Prompts/` as asked, but never commit them: the folder is personal and is
   git-ignored. Commit only the work.
+
+## Docs index
+
+- Keep `docs/INDEX.md` current: a map of every markdown doc in the repo, with its path, one line on
+  what it covers, its area, and its status (current / behind / superseded / stale).
+- When a build adds, replaces or retires a doc, update that doc's line in the same commit. Touch
+  only the affected entries.
+
+## Overview page
+
+- At the end of each build, overwrite this project's page at `~/dev/overview/pages/tin-can.md`
+  (create the folders if missing). Keep it short: status, next steps, what's waiting on Matt, and a
+  link to this repo's `docs/INDEX.md`. Overwrite it; don't append.
+- `~/dev/overview` is a file-based Logseq graph: write plain Logseq-style markdown bullets. It isn't
+  a git repo; don't commit it.
