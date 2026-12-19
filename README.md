@@ -491,8 +491,9 @@ Wi-Fi IPv4 shown as *Phone IP*.
   buffered to pull it back towards ~1 s. Given the plain `/live.aac` stream, the Default Media
   Receiver waits for a large buffer (~20 s) before it plays and stays that far behind, so with it
   Tin Can sends live HLS instead (1 s packed-AAC segments, `/live.m3u8`): live HLS players start
-  about three segments from the newest, so expect roughly 3–5 s, and a pause takes that long to
-  reach the speaker. If a receiver can't play the HLS, Tin Can falls back to `/live.aac` (~20 s).
+  about three segments from the newest. Measured on a Google Home Mini: **4.5 s**, steady (was
+  ~20 s), and a pause takes about that long to reach the speaker. In the first ~15 s the receiver
+  may flip between buffering and playing while it settles. If a receiver can't play the HLS, Tin Can falls back to `/live.aac` (~20 s).
   The status details show the measured delay.
   A drop-oldest queue (~5 s per client) keeps slow clients from piling up delay without limit.
 - **Screen-capture consent every time.** The MediaProjection token is single-use, so each Start shows
